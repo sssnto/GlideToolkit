@@ -56,19 +56,19 @@ public sealed class RotationJobs(RotationStore store, RotationProcessor processo
         }
     }
 
-    internal async Task<CleanupItem> PurgeRotation(Guid id, CleanupRequest request, Func<RotationJob, bool> relocated, CancellationToken token)
+    internal async Task<CleanupItem> PurgeRotation(Guid id, CleanupRequest request, CancellationToken token)
     {
         await _recovery.WaitAsync(token).ConfigureAwait(false);
         try
         {
             RotationJob job;
             lock (_sync) job = _jobs.GetValueOrDefault(id) ?? throw new RotationException("job_missing");
-            var knownRelocation = !File.Exists(job.Path) && relocated(job);
+            var latest = MediaCleanup.Lineage(CleanupJobs().Where(j => j.Path == job.Path)).GetValueOrDefault(id);
             MediaCleanup? Resolve()
             {
                 library.ValidateRecovery(job);
                 if (BusyPath(job.Path)) throw new RotationException("file_busy");
-                return MediaCleanup.Rotation(job, knownRelocation);
+                return MediaCleanup.Rotation(job, latest);
             }
             var target = Resolve() ?? throw new RotationException("file_changed");
             await target.Verify(request, token).ConfigureAwait(false);

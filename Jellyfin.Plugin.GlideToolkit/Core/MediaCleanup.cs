@@ -11,27 +11,53 @@ internal sealed class MediaCleanup
 {
     private readonly string[] _files;
     private readonly string? _digest;
+    private readonly string? _current;
+    private readonly string? _savedDigest;
     public CleanupItem Item { get; }
 
-    private MediaCleanup(string id, string kind, string title, DateTime date, string[] files, string? digest = null)
+    private MediaCleanup(string id, string kind, string title, DateTime date, string[] files, string? digest = null, RotationJob? current = null)
     {
         _files = files;
         _digest = digest;
+        _current = current?.Path;
+        _savedDigest = current?.SavedDigest;
         var info = files.Select(path => new FileInfo(path)).ToArray();
-        var stamp = id + string.Concat(info.Select(f => $"\0{f.FullName}\0{f.Length}:{f.LastWriteTimeUtc.Ticks}"));
+        var stamp = id + (current is null ? "" : current.SavedDigest + RotationFiles.Version(current.Path)) + string.Concat(info.Select(f => $"\0{f.FullName}\0{f.Length}:{f.LastWriteTimeUtc.Ticks}"));
         Item = new(id, kind, title, info.Length, info.Sum(f => f.Length),
             Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(stamp))), date);
     }
 
-    public static MediaCleanup? Rotation(RotationJob job, bool knownRelocation)
+    // Follow verified publications backwards, so multiple rotations of the
+    // same file remain cleanable. Path reuse or a break in the chain stops it.
+    public static Dictionary<Guid, RotationJob> Lineage(IEnumerable<RotationJob> completed)
     {
-        if (job.State != "completed" || !File.Exists(job.BackupFile)
-            || (!File.Exists(job.Path) && !knownRelocation)) return null;
+        var result = new Dictionary<Guid, RotationJob>();
+        foreach (var group in completed.GroupBy(j => j.Path, StringComparer.Ordinal))
+        {
+            RotationJob? latest = null;
+            string? expected = null;
+            foreach (var job in group.OrderByDescending(j => j.CompletedAt ?? j.UpdatedAt))
+            {
+                if (job.SavedDigest?.Length != 64 || job.OriginalDigest?.Length != 64 ||
+                    (latest is not null && job.SavedDigest != expected)) break;
+                latest ??= job;
+                result[job.Id] = latest;
+                expected = job.OriginalDigest;
+            }
+        }
+        return result;
+    }
+
+    public static MediaCleanup? Rotation(RotationJob job, RotationJob? latest)
+    {
+        if (job.State != "completed" || latest is null || latest.Path != job.Path ||
+            latest.SavedDigest?.Length != 64 || !File.Exists(job.BackupFile) || !File.Exists(job.Path)) return null;
         RotationProcessor.ValidateRecoveryPaths(job);
+        if (latest.SavedVersion is not null && RotationFiles.Version(job.Path) != latest.SavedVersion) return null;
         var files = job.PublicationMode == PublicationMode.Exchange && File.Exists(job.StageFile)
             ? new[] { job.StageFile, job.BackupFile } : [job.BackupFile];
         return new("rotation-" + job.Id.ToString("N"), "rotation", Path.GetFileName(job.Path),
-            job.CompletedAt ?? job.UpdatedAt, files, job.OriginalDigest);
+            job.CompletedAt ?? job.UpdatedAt, files, job.OriginalDigest, latest);
     }
 
     public static bool Terminal(FileActionBatch batch) =>
@@ -42,7 +68,7 @@ internal sealed class MediaCleanup
 
     public static MediaCleanup? Trash(FileActionBatch batch, FileActionEntry entry)
     {
-        if (!Terminal(batch) || batch.Request.Operation != "trash" || entry.State != "completed" ||
+        if (entry.RestoreOwner.HasValue || !Terminal(batch) || batch.Request.Operation != "trash" || entry.State != "completed" ||
             entry.Purged || entry.Files.Count == 0 || !batch.Entries.Contains(entry)) return null;
         var video = entry.Files[0];
         var group = Path.GetFileName(Path.GetDirectoryName(video.Target));
@@ -70,6 +96,8 @@ internal sealed class MediaCleanup
     public async Task Verify(CleanupRequest request, CancellationToken token)
     {
         if (Item.Id != request.Id || Item.Version != request.Version) throw new RotationException("file_changed");
+        if (_current is not null && await RotationFiles.DigestFile(_current, token).ConfigureAwait(false) != _savedDigest)
+            throw new RotationException("file_changed");
         if (_digest is not null)
             foreach (var file in _files)
                 if (await RotationFiles.DigestFile(file, token).ConfigureAwait(false) != _digest)

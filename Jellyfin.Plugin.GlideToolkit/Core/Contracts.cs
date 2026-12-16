@@ -24,6 +24,7 @@ public sealed class RotationJob
     public string? FailureCode { get; set; }
     public string? OriginalDigest { get; set; }
     public string? SavedDigest { get; set; }
+    public string? SavedVersion { get; set; }
     public bool BackupMetadataPreserved { get; set; }
     public PublicationMode PublicationMode { get; set; }
     public bool RefreshPending { get; set; }

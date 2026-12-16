@@ -9,24 +9,37 @@ internal static class CleanupChecks
         var stage = job.StageFile;
         var unrelated = Path.Combine(Path.GetDirectoryName(job.BackupFile)!, "untracked.bak");
         File.WriteAllText(unrelated, "must stay");
-        var target = MediaCleanup.Rotation(job, false)!;
+        var target = MediaCleanup.Rotation(job, job)!;
         check(target.Item.FileCount == (job.PublicationMode == PublicationMode.Exchange ? 2 : 1), "rotation_group");
         check(!JsonSerializer.Serialize(target.Item).Contains(root), "cleanup_never_returns_paths");
         var request = new CleanupRequest(target.Item.Id, target.Item.Version);
         await reject(() => target.Verify(request with { Version = "stale" }, default), "file_changed");
         job.State = "needs_verification";
-        check(MediaCleanup.Rotation(job, false) is null, "protect_interrupted_rotation");
+        check(MediaCleanup.Rotation(job, job) is null, "protect_interrupted_rotation");
         job.State = "completed";
         File.Move(job.Path, job.Path + ".held");
-        check(MediaCleanup.Rotation(job, false) is null, "protect_missing_original");
+        check(MediaCleanup.Rotation(job, job) is null, "protect_missing_original");
+        var namesake = new FileActionBatch { Request = new(Guid.NewGuid(), "trash", []), State = "completed" };
+        namesake.Entries.Add(new() { State = "completed", Files = [new() { Source = job.Path }] });
+        new FileActionStore(Path.Combine(root, "old-recycle")).Save(namesake);
+        check(MediaCleanup.Rotation(job, MediaCleanup.Lineage([job])[job.Id]) is null, "journal_resave_never_proves_relocation");
         File.Move(job.Path + ".held", job.Path);
+        var savedTime = File.GetLastWriteTimeUtc(job.Path);
+        File.SetLastWriteTimeUtc(job.Path, savedTime.AddSeconds(4));
+        check(MediaCleanup.Rotation(job, job) is null, "changed_publication_is_protected");
+        File.SetLastWriteTimeUtc(job.Path, savedTime);
+        var unrelatedRotation = new RotationJob { Id = Guid.NewGuid(), Path = job.Path, State = "completed",
+            CompletedAt = DateTime.UtcNow.AddDays(-1), OriginalDigest = new string('a', 64), SavedDigest = new string('b', 64) };
+        check(!MediaCleanup.Lineage([job, unrelatedRotation]).ContainsKey(unrelatedRotation.Id), "same_path_different_media_not_linked");
+        unrelatedRotation.SavedDigest = job.OriginalDigest;
+        check(MediaCleanup.Lineage([job, unrelatedRotation])[unrelatedRotation.Id] == job, "consecutive_rotations_trace_to_latest");
         var backup = File.ReadAllBytes(job.BackupFile);
         File.WriteAllText(job.BackupFile, "changed");
         await reject(() => target.Verify(request, default), "backup_invalid");
         File.WriteAllBytes(job.BackupFile, backup);
-        target = MediaCleanup.Rotation(job, false)!;
+        target = MediaCleanup.Rotation(job, job)!;
         await target.Verify(new(target.Item.Id, target.Item.Version), default);
-        target.Purge(MediaCleanup.Rotation(job, false), () => { });
+        target.Purge(MediaCleanup.Rotation(job, job), () => { });
         check(File.ReadAllBytes(job.Path).SequenceEqual(original) && File.Exists(unrelated), "protect_current_and_untracked");
         check(!job.Status().CanRestore && !File.Exists(job.BackupFile) && !File.Exists(stage), "remove_rotation_copies");
 
@@ -46,6 +59,22 @@ internal static class CleanupChecks
         batch.RestoredBy = Guid.NewGuid();
         check(MediaCleanup.Trash(batch, entry) is null, "protect_restore_in_progress");
         batch.RestoredBy = null;
+        entry.ItemId = "first";
+        var restore = new FileActionBatch { Request = new(Guid.NewGuid(), "restore", [], RestoreBatchId: batch.Id),
+            Entries = [new() { ItemId = entry.ItemId, Files = [new() { State = "pending" }] }] };
+        batch.RestoredBy = restore.Id;
+        check(batch.ReconcileRestore(restore) && MediaCleanup.Trash(batch, entry) is null, "active_restore_reserves_entry");
+        restore.Change("cancel");
+        batch.ReconcileRestore(restore);
+        check(MediaCleanup.Trash(batch, entry) is not null && JsonSerializer.SerializeToElement(batch.Status()).GetProperty("canRestore").GetBoolean(), "cancel_before_restore_reopens_both_actions");
+        var other = new FileActionEntry { ItemId = "second", State = "completed" };
+        batch.Entries.Add(other);
+        restore.Entries.Add(new() { ItemId = other.ItemId, State = "completed" });
+        batch.RestoredBy = restore.Id;
+        batch.ReconcileRestore(restore);
+        check(!batch.ReconcileRestore(restore) && entry.RestoreOwner is null && other.Restored && other.RestoreOwner == restore.Id,
+            "restart_releases_only_unexecuted_restore_entries");
+        batch.Entries.Remove(other);
         var pair = entry.Files[0];
         var oldPath = pair.Target;
         pair.Target = job.Path;

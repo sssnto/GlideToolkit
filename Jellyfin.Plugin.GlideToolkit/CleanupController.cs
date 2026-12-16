@@ -12,8 +12,8 @@ public sealed class CleanupController(RotationLibrary library, FileManagementJob
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     [HttpGet]
-    public Task<IActionResult> Preview(CancellationToken token) =>
-        Guard(() => Task.FromResult(jobs.PreviewCleanup(library, token)));
+    public Task<IActionResult> Preview(CancellationToken token, [FromQuery] string? after = null, [FromQuery] int? limit = null) =>
+        Guard(() => Task.FromResult(jobs.PreviewCleanup(library, token, after, limit)));
 
     [HttpPost, RequestSizeLimit(2048)]
     public Task<IActionResult> Purge([FromBody] CleanupRequest request, CancellationToken token) =>
@@ -38,52 +38,49 @@ public sealed class CleanupController(RotationLibrary library, FileManagementJob
 
 public sealed partial class FileManagementJobs
 {
-    private (FileActionBatch[] Batches, Dictionary<string, DateTime> Moved) CleanupSnapshot()
-    {
-        if (!Ready || !rotations.Ready) throw new RotationException("server_preparing");
-        lock (_sync)
-        {
-            var batches = _batches.Where(MediaCleanup.Terminal).ToArray();
-            var moved = new Dictionary<string, DateTime>(StringComparer.Ordinal);
-            foreach (var batch in batches.Where(b => b.Request.Operation is "trash" or "move"))
-                foreach (var e in batch.Entries.Where(e => e.State == "completed" && e.Files.Count > 0))
-                    if (!moved.TryGetValue(e.Files[0].Source, out var time) || time < batch.UpdatedAt)
-                        moved[e.Files[0].Source] = batch.UpdatedAt;
-            return (batches, moved);
-        }
-    }
-
     private MediaCleanup? TrashTarget(FileActionBatch batch, FileActionEntry entry)
     {
         if (entry.Purged || entry.Files.Count == 0 || library.Root(entry.Files[0].Source) != entry.Root) return null;
         return MediaCleanup.Trash(batch, entry);
     }
 
-    internal object PreviewCleanup(RotationLibrary rotationLibrary, CancellationToken token)
+    internal object PreviewCleanup(RotationLibrary rotationLibrary, CancellationToken token, string? after, int? limit)
     {
-        var (batches, moved) = CleanupSnapshot();
+        if (!Ready || !rotations.Ready) throw new RotationException("server_preparing");
+        if (limit is < 1 or > 500 || after?.Length > 128) throw new RotationException("invalid_request");
+        var jobs = rotations.CleanupJobs();
+        var lineage = MediaCleanup.Lineage(jobs);
+        var candidates = new List<(string Id, Func<MediaCleanup?> Resolve)>();
+        foreach (var job in jobs)
+        {
+            candidates.Add(("rotation-" + job.Id.ToString("N"), () =>
+            {
+                if (!File.Exists(job.BackupFile)) return null;
+                rotationLibrary.ValidateRecovery(job);
+                return MediaCleanup.Rotation(job, lineage.GetValueOrDefault(job.Id))
+                    ?? throw new RotationException("file_changed");
+            }));
+        }
+        lock (_sync)
+        {
+            foreach (var batch in _batches.Where(b => b.Request.Operation == "trash" && MediaCleanup.Terminal(b)))
+                foreach (var entry in batch.Entries.Where(e => e.State == "completed" && !e.Purged &&
+                    e.RestoreOwner is null && e.Files.Count > 0))
+                    candidates.Add((MediaCleanup.TrashId(batch, entry), () => TrashTarget(batch, entry)));
+        }
         var items = new List<CleanupItem>();
         var skipped = 0;
-        void Inspect(Func<MediaCleanup?> resolve)
+        string? last = null;
+        var inspected = 0;
+        foreach (var candidate in candidates.Where(c => string.CompareOrdinal(c.Id, after) > 0).OrderBy(c => c.Id, StringComparer.Ordinal))
         {
             token.ThrowIfCancellationRequested();
-            try { if (resolve() is { } candidate) items.Add(candidate.Item); }
+            if (inspected++ == limit) return new { items, skipped, verifiedRotation = true, next = last };
+            last = candidate.Id;
+            try { if (candidate.Resolve() is { } item) items.Add(item.Item); }
             catch (Exception e) when (e is RotationException or IOException or UnauthorizedAccessException) { skipped++; }
         }
-        foreach (var job in rotations.CleanupJobs())
-        {
-            token.ThrowIfCancellationRequested();
-            if (!File.Exists(job.BackupFile)) continue;
-            Inspect(() =>
-            {
-                rotationLibrary.ValidateRecovery(job);
-                return MediaCleanup.Rotation(job, moved.GetValueOrDefault(job.Path) >= (job.CompletedAt ?? job.UpdatedAt));
-            });
-        }
-        foreach (var batch in batches.Where(b => b.Request.Operation == "trash"))
-            foreach (var entry in batch.Entries.Where(e => e.State == "completed"))
-                Inspect(() => TrashTarget(batch, entry));
-        return new { items, skipped };
+        return new { items, skipped, verifiedRotation = true };
     }
 
     internal async Task<CleanupItem> Purge(CleanupRequest request, CancellationToken token)
@@ -96,7 +93,7 @@ public sealed partial class FileManagementJobs
         {
             if (!Ready || !rotations.Ready) throw new RotationException("server_preparing");
             if (parts[0] == "rotation" && parts.Length == 2)
-                return await rotations.PurgeRotation(id, request, j => CleanupSnapshot().Moved.GetValueOrDefault(j.Path) >= (j.CompletedAt ?? j.UpdatedAt), token).ConfigureAwait(false);
+                return await rotations.PurgeRotation(id, request, token).ConfigureAwait(false);
             if (parts[0] != "trash" || parts.Length != 3) throw new RotationException("invalid_request");
             FileActionBatch batch;
             lock (_sync) batch = _batches.FirstOrDefault(b => b.Id == id && b.Request.Operation == "trash")

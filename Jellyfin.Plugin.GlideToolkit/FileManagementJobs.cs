@@ -63,7 +63,7 @@ public sealed partial class FileManagementJobs(FileActionStore store, FileManage
             if (paths.Count != batch.Entries.Sum(e => e.Files.Count)) throw new RotationException("shared_sidecar");
             if (_batches.Any(b => b.Entries.Any(e => e.State is "queued" or "running" or "needs_verification" && e.Files.Any(p => paths.Contains(p.Source) || paths.Contains(p.Target))))) throw new RotationException("file_busy");
             store.Save(batch); _batches.Add(batch);
-            if (request.RestoreBatchId is Guid original) { var restored = _batches.Single(b => b.Id == original && b.UserId == user); restored.RestoredBy = batch.Id; store.Save(restored); }
+            if (request.RestoreBatchId is Guid original) { var restored = _batches.Single(b => b.Id == original && b.UserId == user); if (restored.ReconcileRestore(batch)) store.Save(restored); }
             return batch.Status();
         }
     }
@@ -73,7 +73,7 @@ public sealed partial class FileManagementJobs(FileActionStore store, FileManage
         if (old.RestoredBy is not null || old.Request.Operation == "restore" || old.Entries.Any(e => e.State is "queued" or "running")) throw new RotationException("restore_conflict");
         batch.DestinationName = "原目录";
         var ids = request.Items.Select(i => i.ItemId).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var entry in old.Entries.Where(e => ids.Contains(e.ItemId) && e.State == "completed" && !e.PurgeStarted)) {
+        foreach (var entry in old.Entries.Where(e => ids.Contains(e.ItemId) && e.State == "completed" && !e.PurgeStarted && e.RestoreOwner is null)) {
             batch.Entries.Add(new FileActionEntry { ItemId = entry.ItemId, MediaSourceId = entry.MediaSourceId, Title = entry.Title, Root = entry.Root,
                 Files = entry.Files.Select(p => new FilePair { Source = p.Target, Target = p.Source, Version = p.Version }).ToList() });
         }
@@ -87,8 +87,14 @@ public sealed partial class FileManagementJobs(FileActionStore store, FileManage
         library.Require(user); lock (_sync) {
             var batch = Find(user, id);
             batch.Change(command);
-            store.Save(batch); return batch.Status();
+            store.Save(batch); ReconcileOriginal(batch); return batch.Status();
         }
+    }
+    private void ReconcileOriginal(FileActionBatch restore)
+    {
+        if (restore.Request.RestoreBatchId is not Guid original) return;
+        var prior = _batches.FirstOrDefault(b => b.Id == original && b.UserId == restore.UserId);
+        if (prior is not null && prior.ReconcileRestore(restore)) store.Save(prior);
     }
     private async Task Refresh(FileActionBatch batch, CancellationToken token)
     {
@@ -108,8 +114,7 @@ public sealed partial class FileManagementJobs(FileActionStore store, FileManage
                 _batches.Add(batch);
             }
             foreach (var restoration in loaded.Where(b => b.Request.RestoreBatchId is not null)) {
-                var prior = loaded.SingleOrDefault(b => b.Id == restoration.Request.RestoreBatchId && b.UserId == restoration.UserId);
-                if (prior is not null) { prior.RestoredBy = restoration.Id; store.Save(prior); }
+                ReconcileOriginal(restoration);
             }
             Ready = true;
             while (!token.IsCancellationRequested) {
@@ -123,7 +128,7 @@ public sealed partial class FileManagementJobs(FileActionStore store, FileManage
                 }
                 await gate.Semaphore.WaitAsync(token).ConfigureAwait(false);
                 try {
-                    lock (_sync) { if (batch.State is "paused" or "cancelled") continue; batch.State = "running"; }
+                    lock (_sync) { if (batch.State is "paused" or "cancelled") continue; batch.State = "running"; entry.State = "running"; }
                     library.ValidateRecorded(batch.UserId, entry, string.IsNullOrEmpty(batch.DestinationId) ? null : batch.DestinationId, batch.Request.Operation == "restore");
                     if (entry.Files.Any(p => rotations.BusyPath(p.Source) || rotations.BusyPath(p.Target))) throw new RotationException("file_busy");
                     if (batch.Request.Operation == "trash") {
@@ -143,7 +148,7 @@ public sealed partial class FileManagementJobs(FileActionStore store, FileManage
                     lock (_sync) {
                         if (entry.State == "needs_verification") batch.State = "needs_verification";
                         else if (batch.State is not ("paused" or "cancelled")) batch.State = batch.Entries.Any(e => e.State == "queued") ? "queued" : batch.Entries.All(e => e.State == "completed") ? "completed" : "finished";
-                        try { store.Save(batch); } catch { batch.State = "needs_verification"; }
+                        try { store.Save(batch); ReconcileOriginal(batch); } catch { batch.State = "needs_verification"; }
                     }
                     gate.Semaphore.Release();
                 }

@@ -76,6 +76,21 @@ public sealed class RotationLibrary(ILibraryManager library, IMediaSourceManager
             ReplaceAllMetadata = false, ReplaceAllImages = false, ForceSave = true, IsAutomated = false, RegenerateTrickplay = true
         };
         providers.QueueRefresh(video.Item.Id, options, RefreshPriority.High);
+
+        // Ask Jellyfin to reconsider its own derived folder image. Never remove an
+        // existing picture or replace artwork supplied alongside the media.
+        var path = Path.GetDirectoryName(video.Path);
+        if (path is null || library.FindByPath(path, true) is not Folder folder || folder.IsLocked) return;
+        var primary = folder.GetImageInfo(ImageType.Primary, 0);
+        if (primary is not null && (!primary.IsLocalFile ||
+            !IsChild(folder.GetInternalMetadataPath(), primary.Path))) return;
+        var folderOptions = new MetadataRefreshOptions(new DirectoryService(filesystem))
+        {
+            MetadataRefreshMode = MetadataRefreshMode.Default,
+            ImageRefreshMode = MetadataRefreshMode.FullRefresh,
+            ReplaceAllMetadata = false, ReplaceAllImages = false, ForceSave = true, IsAutomated = true
+        };
+        providers.QueueRefresh(folder.Id, folderOptions, RefreshPriority.Normal);
     }
     public void Revalidate(RotationJob job)
     {

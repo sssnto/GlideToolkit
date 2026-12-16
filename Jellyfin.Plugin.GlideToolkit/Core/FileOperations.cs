@@ -24,6 +24,8 @@ public sealed class FileActionEntry
     public string? ErrorCode { get; set; }
     public bool PurgeStarted { get; set; }
     public bool Purged { get; set; }
+    public Guid? RestoreOwner { get; set; }
+    public bool Restored { get; set; }
     public List<FilePair> Files { get; set; } = [];
 }
 public sealed class FileActionBatch
@@ -38,6 +40,29 @@ public sealed class FileActionBatch
     public List<FileActionEntry> Entries { get; set; } = [];
     public Guid? RestoredBy { get; set; }
     public bool RefreshPending { get; set; }
+    // A restore reserves only its own entries. A cancelled queued entry never
+    // moved, so release just that reservation, even after a server restart.
+    public bool ReconcileRestore(FileActionBatch restore)
+    {
+        if (restore.Request.Operation != "restore" || restore.Request.RestoreBatchId != Id || restore.UserId != UserId)
+            return false;
+        var changed = false;
+        if (RestoredBy == restore.Id) { RestoredBy = null; changed = true; }
+        foreach (var item in restore.Entries)
+        {
+            var source = Entries.FirstOrDefault(e => e.ItemId.Equals(item.ItemId, StringComparison.OrdinalIgnoreCase));
+            if (source is null || (source.RestoreOwner.HasValue && source.RestoreOwner != restore.Id)) continue;
+            var released = item.State == "cancelled" && item.Files.All(p => p.State == "pending");
+            Guid? owner = released ? null : restore.Id;
+            var done = item.State == "completed";
+            if (source.RestoreOwner == owner && source.Restored == done) continue;
+            source.RestoreOwner = owner;
+            source.Restored = done;
+            changed = true;
+        }
+        return changed;
+    }
+
     public void Change(string command)
     {
         if (command == "pause" && State is "queued" or "running") State = "paused";
@@ -53,9 +78,9 @@ public sealed class FileActionBatch
         state = State, updatedAt = UpdatedAt, total = Entries.Count,
         completed = Entries.Count(e => e.State == "completed"), failed = Entries.Count(e => e.State == "failed"),
         remaining = Entries.Count(e => e.State is "queued" or "running"), cancelled = Entries.Count(e => e.State == "cancelled"),
-        needsVerification = Entries.Count(e => e.State == "needs_verification"), canRestore = RestoredBy is null && Request.Operation != "restore" && Entries.Any(e => e.State == "completed" && !e.PurgeStarted) && Entries.All(e => e.State is not ("queued" or "running")),
+        needsVerification = Entries.Count(e => e.State == "needs_verification"), canRestore = RestoredBy is null && Request.Operation != "restore" && Entries.Any(e => e.State == "completed" && !e.PurgeStarted && e.RestoreOwner is null) && Entries.All(e => e.State is not ("queued" or "running")),
         refreshPending = RefreshPending,
-        items = Entries.Where(_ => includeItems).Select(e => new { itemId = e.ItemId, mediaSourceId = e.MediaSourceId, title = e.Title, state = e.Purged ? "purged" : e.PurgeStarted ? "cleanup_pending" : e.State, errorCode = e.ErrorCode, relatedFiles = e.Files.Count - 1 }).ToArray()
+        items = Entries.Where(_ => includeItems).Select(e => new { itemId = e.ItemId, mediaSourceId = e.MediaSourceId, title = e.Title, state = e.Purged ? "purged" : e.PurgeStarted ? "cleanup_pending" : e.Restored ? "restored" : e.RestoreOwner.HasValue ? "restoring" : e.State, errorCode = e.ErrorCode, relatedFiles = e.Files.Count - 1 }).ToArray()
     };
 }
 public sealed class FileActionStore(string directory)

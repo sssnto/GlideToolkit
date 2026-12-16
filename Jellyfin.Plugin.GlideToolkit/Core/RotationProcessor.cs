@@ -73,6 +73,7 @@ public sealed class RotationProcessor(RotationStore store, IAtomicPublication? p
         Durability.SyncDirectory(work);
         if (await RotationFiles.DigestFile(file, CancellationToken.None).ConfigureAwait(false) != job.SavedDigest) throw new RotationException("verification_failed");
         if (job.PublicationMode == PublicationMode.Exchange && await RotationFiles.DigestFile(job.StageFile, CancellationToken.None).ConfigureAwait(false) != job.OriginalDigest) throw new RotationException("verification_failed");
+        job.SavedVersion = RotationFiles.Version(file);
         job.RefreshPending = true;
         Update(job, "completed", "completed", 100);
     }
@@ -88,7 +89,7 @@ public sealed class RotationProcessor(RotationStore store, IAtomicPublication? p
             {
                 var digest = await RotationFiles.DigestFile(job.Path, token).ConfigureAwait(false);
                 if (digest == job.SavedDigest && File.Exists(job.BackupFile) && await RotationFiles.DigestFile(job.BackupFile, token).ConfigureAwait(false) == job.OriginalDigest)
-                { job.RefreshPending = true; Update(job, "completed", "completed", 100); return; }
+                { job.SavedVersion = RotationFiles.Version(job.Path); job.RefreshPending = true; Update(job, "completed", "completed", 100); return; }
                 if (digest != job.OriginalDigest) { Update(job, "needs_verification", "needs_verification", 0, "uncertain_commit"); return; }
             }
             Update(job, "failed", "failed", 0, "interrupted_before_commit");
