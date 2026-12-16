@@ -24,7 +24,7 @@ public sealed class FileManagementLibrary(ILibraryManager library, IMediaSourceM
             && (user.HasPermission(PermissionKind.IsAdministrator) || (config.FileManagementUserIds ?? []).Any(value => Guid.TryParse(value, out var id) && id == userId));
     }
     public void Require(Guid userId) { if (!Allowed(userId)) throw new RotationException("file_management_disabled"); }
-    private string Root(string path)
+    internal string Root(string path)
     {
         var roots = library.GetVirtualFolders().SelectMany(f => f.Locations ?? []).Where(root => ManagedMediaFiles.Within(root, path, equal: true)).OrderByDescending(s => s.Length).ToArray();
         if (roots.Length == 0) throw new RotationException("outside_library");

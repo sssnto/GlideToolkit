@@ -133,6 +133,9 @@ try
     Check(store.Load().First(j => j.Id == restored.Id).CompletedAt == completionTime, "saved_preview_order_survives_restart");
     BatchChecks.Run(root, Check);
     FileActionChecks.Run(root, Check);
+    var cleanup = Job(Sample("cleanup"));
+    await processor.Execute(cleanup, null, CancellationToken.None);
+    await CleanupChecks.Run(root, cleanup, Check, Reject);
     var output = args.Length > 1 ? args[1] : Path.Combine(root, "report.json");
     File.WriteAllText(output, JsonSerializer.Serialize(new { passed = true, checks = passed, timestamp = DateTime.UtcNow }, new JsonSerializerOptions { WriteIndented = true }));
     Console.WriteLine($"Passed {passed.Count} server rotation checks");

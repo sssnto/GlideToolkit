@@ -102,7 +102,7 @@ public sealed class RotationProcessor(RotationStore store, IAtomicPublication? p
         if (job.State == "committing") Update(job, "needs_verification", "needs_verification", job.Progress, "uncertain_commit");
         else Update(job, "failed", "failed", job.Progress, job.FailureCode);
     }
-    private static void ValidateRecoveryPaths(RotationJob job)
+    internal static void ValidateRecoveryPaths(RotationJob job)
     {
         _ = RotationFiles.Validate(job.Path, job.Root, allowMissing: true);
         var work = Path.Combine(Path.GetDirectoryName(job.Path)!, ".glide-rotation");

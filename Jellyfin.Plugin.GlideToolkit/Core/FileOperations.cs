@@ -22,6 +22,8 @@ public sealed class FileActionEntry
     public string Root { get; set; } = "";
     public string State { get; set; } = "queued";
     public string? ErrorCode { get; set; }
+    public bool PurgeStarted { get; set; }
+    public bool Purged { get; set; }
     public List<FilePair> Files { get; set; } = [];
 }
 public sealed class FileActionBatch
@@ -51,9 +53,9 @@ public sealed class FileActionBatch
         state = State, updatedAt = UpdatedAt, total = Entries.Count,
         completed = Entries.Count(e => e.State == "completed"), failed = Entries.Count(e => e.State == "failed"),
         remaining = Entries.Count(e => e.State is "queued" or "running"), cancelled = Entries.Count(e => e.State == "cancelled"),
-        needsVerification = Entries.Count(e => e.State == "needs_verification"), canRestore = RestoredBy is null && Request.Operation != "restore" && Entries.Any(e => e.State == "completed") && Entries.All(e => e.State is not ("queued" or "running")),
+        needsVerification = Entries.Count(e => e.State == "needs_verification"), canRestore = RestoredBy is null && Request.Operation != "restore" && Entries.Any(e => e.State == "completed" && !e.PurgeStarted) && Entries.All(e => e.State is not ("queued" or "running")),
         refreshPending = RefreshPending,
-        items = Entries.Where(_ => includeItems).Select(e => new { itemId = e.ItemId, mediaSourceId = e.MediaSourceId, title = e.Title, state = e.State, errorCode = e.ErrorCode, relatedFiles = e.Files.Count - 1 }).ToArray()
+        items = Entries.Where(_ => includeItems).Select(e => new { itemId = e.ItemId, mediaSourceId = e.MediaSourceId, title = e.Title, state = e.Purged ? "purged" : e.PurgeStarted ? "cleanup_pending" : e.State, errorCode = e.ErrorCode, relatedFiles = e.Files.Count - 1 }).ToArray()
     };
 }
 public sealed class FileActionStore(string directory)

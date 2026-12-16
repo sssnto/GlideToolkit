@@ -8,10 +8,10 @@
 <div class="inputContainer"><label class="inputLabel" for="GlideUsers">额外授权用户 ID（每行一个）</label><textarea is="emby-textarea" id="GlideUsers"></textarea><div class="fieldDescription">管理员默认可用。普通用户需显式授权，且仍受原有媒体库可见性限制。</div></div>
 <div class="inputContainer"><label class="inputLabel" for="GlideRoots">允许修改的容器内目录（每行一个）</label><textarea is="emby-textarea" id="GlideRoots"></textarea><div class="fieldDescription">留空表示已有媒体库中的本地文件。填写后进一步限制范围；不接受网络链接和符号链接。</div></div>
 <p>备份位于原文件同目录的 .glide-rotation 隐藏目录。任务和还原记录保存在 Jellyfin 数据目录。不要在需要还原期间删除这些备份。</p>
-<h3>批量删除与移动 · 1.2.0</h3>
+<h3>批量删除与移动 · 1.3.0</h3>
 <div class="checkboxContainer"><label><input is="emby-checkbox" type="checkbox" id="GlideFileManagement"><span>启用家庭视频文件整理</span></label></div>
 <div class="inputContainer"><label class="inputLabel" for="GlideFileUsers">允许整理文件的普通用户 ID（每行一个）</label><textarea is="emby-textarea" id="GlideFileUsers"></textarea></div>
-<p>默认关闭；开启后管理员可用，普通用户需在此单独授权，旋转权限不自动获得文件整理权限。移动限同一媒体目录根内的已入库目录，同名不覆盖，跨磁盘拒绝。删除将视频及同名外挂字幕移入原目录下 .glide-trash 回收目录，可从 Glide 整理任务还原。不会永久清空文件，不自动搬动海报、NFO 或方向备份。</p>
+<p>默认关闭；开启后管理员可用，普通用户需在此单独授权，旋转权限不自动获得文件整理权限。移动限同一媒体目录根内的已入库目录，同名不覆盖，跨磁盘拒绝。删除将视频及同名外挂字幕移入原目录下 .glide-trash 回收目录，可从 Glide 整理任务还原。管理员可在 Glide「任务 → 空间清理」单独清理所有用户的旋转备份及回收文件。清理不可撤销。</p>
 <button is="emby-button" type="submit" class="raised button-submit block"><span>保存</span></button>
 </form></div></div>
 <div class="content-primary" style="margin-top:2em">

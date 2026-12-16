@@ -4,7 +4,7 @@ using Jellyfin.Plugin.GlideToolkit.Core;
 
 namespace Jellyfin.Plugin.GlideToolkit;
 
-public sealed class FileManagementJobs(FileActionStore store, FileManagementLibrary library, RotationJobs rotations, MediaMutationGate gate) : BackgroundService
+public sealed partial class FileManagementJobs(FileActionStore store, FileManagementLibrary library, RotationJobs rotations, MediaMutationGate gate) : BackgroundService
 {
     private readonly object _sync = new();
     private readonly List<FileActionBatch> _batches = [];
@@ -73,7 +73,7 @@ public sealed class FileManagementJobs(FileActionStore store, FileManagementLibr
         if (old.RestoredBy is not null || old.Request.Operation == "restore" || old.Entries.Any(e => e.State is "queued" or "running")) throw new RotationException("restore_conflict");
         batch.DestinationName = "原目录";
         var ids = request.Items.Select(i => i.ItemId).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var entry in old.Entries.Where(e => ids.Contains(e.ItemId) && e.State == "completed")) {
+        foreach (var entry in old.Entries.Where(e => ids.Contains(e.ItemId) && e.State == "completed" && !e.PurgeStarted)) {
             batch.Entries.Add(new FileActionEntry { ItemId = entry.ItemId, MediaSourceId = entry.MediaSourceId, Title = entry.Title, Root = entry.Root,
                 Files = entry.Files.Select(p => new FilePair { Source = p.Target, Target = p.Source, Version = p.Version }).ToList() });
         }

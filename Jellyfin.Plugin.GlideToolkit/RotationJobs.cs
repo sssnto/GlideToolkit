@@ -32,7 +32,7 @@ public sealed class RotationJobs(RotationStore store, RotationProcessor processo
             var job = new RotationJob { Id = Guid.NewGuid(), UserId = video.UserId, Request = request, Path = video.Path, Root = video.Root };
             if (request.RestoreJobId is Guid restoreId)
             {
-                if (!_jobs.TryGetValue(restoreId, out var old) || old.State != "completed" || old.Path != video.Path || old.UserId != video.UserId) throw new RotationException("restore_conflict");
+                if (!_jobs.TryGetValue(restoreId, out var old) || old.State != "completed" || !File.Exists(old.BackupFile) || old.Path != video.Path || old.UserId != video.UserId) throw new RotationException("restore_conflict");
             }
             job.State = "accepting"; store.Save(job); _jobs.Add(job.Id, job);
             job.State = "queued";
@@ -46,6 +46,39 @@ public sealed class RotationJobs(RotationStore store, RotationProcessor processo
             _queue.Writer.TryWrite(job.Id); return job.Status();
         }
     }
+    internal RotationJob[] CleanupJobs()
+    {
+        lock (_sync)
+        {
+            var busy = _jobs.Values.Where(j => j.State is "queued" or "running" or "committing" or "needs_verification")
+                .Select(j => j.Path).ToHashSet(StringComparer.Ordinal);
+            return _jobs.Values.Where(j => j.State == "completed" && !busy.Contains(j.Path)).ToArray();
+        }
+    }
+
+    internal async Task<CleanupItem> PurgeRotation(Guid id, CleanupRequest request, Func<RotationJob, bool> relocated, CancellationToken token)
+    {
+        await _recovery.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            RotationJob job;
+            lock (_sync) job = _jobs.GetValueOrDefault(id) ?? throw new RotationException("job_missing");
+            var knownRelocation = !File.Exists(job.Path) && relocated(job);
+            MediaCleanup? Resolve()
+            {
+                library.ValidateRecovery(job);
+                if (BusyPath(job.Path)) throw new RotationException("file_busy");
+                return MediaCleanup.Rotation(job, knownRelocation);
+            }
+            var target = Resolve() ?? throw new RotationException("file_changed");
+            await target.Verify(request, token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            lock (_sync) target.Purge(Resolve(), () => { });
+            return target.Item;
+        }
+        finally { _recovery.Release(); }
+    }
+
     public bool BusyPath(string path) { lock (_sync) return _jobs.Values.Any(j => j.Path == path && j.State is "queued" or "running" or "committing" or "needs_verification"); }
     public JobStatus? Find(Guid user, Guid id) { lock (_sync) return _jobs.TryGetValue(id, out var job) && job.UserId == user ? job.Status() : null; }
     public JobStatus? FindByRequest(Guid user, Guid request)
