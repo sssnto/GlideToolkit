@@ -11,6 +11,7 @@ public sealed class RotationJobs(RotationStore store, RotationProcessor processo
 {
     private readonly object _sync = new();
     private readonly Dictionary<Guid, RotationJob> _jobs = [];
+    private FolderRotationIndex? _folderIndex;
     private readonly Channel<Guid> _queue = Channel.CreateUnbounded<Guid>(new UnboundedChannelOptions { SingleReader = true });
     private bool _ready;
     private readonly SemaphoreSlim _recovery = new(1, 1);
@@ -99,6 +100,33 @@ public sealed class RotationJobs(RotationStore store, RotationProcessor processo
                     latest.ErrorCode, saved?.SavedDigest, saved?.Request.RestoreJobId is not null, latest.Id, saved?.Request.MediaSourceId);
             }).ToArray();
     }
+    public sealed record FolderCover(string FolderId, string ItemId, string Revision);
+    public IEnumerable<FolderCover> FolderCovers(Guid user, IEnumerable<Guid> folders, CancellationToken token)
+    {
+        FolderRotationIndex index;
+        lock (_sync) index = _folderIndex ??= new FolderRotationIndex(_jobs.Values);
+        foreach (var folderId in folders)
+        {
+            token.ThrowIfCancellationRequested();
+            var directory = library.CoverDirectory(user, folderId);
+            if (directory is null) continue;
+            foreach (var job in index.Candidates(user, directory))
+            {
+                token.ThrowIfCancellationRequested();
+                // Permissions, source selection and file identity can change
+                // long after a rotation was saved. Never disclose stale paths.
+                try
+                {
+                    var video = library.Resolve(user, job.Request.ItemId, job.Request.MediaSourceId);
+                    if (video.Path != job.Path || (job.SavedVersion is not null &&
+                        RotationFiles.Version(video.Path) != job.SavedVersion)) continue;
+                }
+                catch (Exception e) when (e is RotationException or IOException or UnauthorizedAccessException) { continue; }
+                yield return new(folderId.ToString("N"), RotationLibrary.ItemKey(job.Request.ItemId), job.SavedDigest!);
+                break;
+            }
+        }
+    }
     public ResolvedVideo ResolvePreview(Guid user, string itemId, string revision)
     {
         RotationJob job;
@@ -152,6 +180,7 @@ public sealed class RotationJobs(RotationStore store, RotationProcessor processo
             await processor.Recover(job, token).ConfigureAwait(false);
             if (job.State == "completed")
             {
+                lock (_sync) _folderIndex = null;
                 try { library.Refresh(library.Resolve(job.UserId, job.Request.ItemId, job.Request.MediaSourceId)); job.RefreshPending = false; store.Save(job); } catch { }
             }
             return job.Status();
@@ -196,6 +225,7 @@ public sealed class RotationJobs(RotationStore store, RotationProcessor processo
                         library.Revalidate(job);
                         if (library.HasPlayback(video)) throw new RotationException("active_playback");
                     }).ConfigureAwait(false);
+                    lock (_sync) _folderIndex = null;
                     // The completed journal already has RefreshPending set. A
                     // metadata failure must never undo the committed result.
                     try { library.Refresh(video); job.RefreshPending = false; store.Save(job); }

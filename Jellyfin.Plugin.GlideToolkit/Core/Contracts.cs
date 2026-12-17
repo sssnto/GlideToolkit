@@ -2,7 +2,7 @@ namespace Jellyfin.Plugin.GlideToolkit.Core;
 
 public sealed record RotationCapability(int ProtocolVersion, string PluginVersion, bool Available, string? Reason,
     string? ItemId = null, string? MediaSourceId = null, string? FileName = null, string? Version = null,
-    long? FileBytes = null, string[]? SupportedExtensions = null);
+    long? FileBytes = null, string[]? SupportedExtensions = null, bool FolderRotationCovers = true);
 public sealed record RotationRequest(Guid RequestId, string ItemId, string MediaSourceId, string ExpectedVersion, int QuarterTurns,
     Guid? RestoreJobId = null, bool DeleteOriginalAfterSuccess = false);
 public sealed record JobStatus(Guid JobId, Guid RequestId, string ItemId, string MediaSourceId, string State, string Stage,

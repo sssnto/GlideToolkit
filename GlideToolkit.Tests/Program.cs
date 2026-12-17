@@ -132,6 +132,7 @@ try
     Check(restored.CompletedAt == completionTime, "later_metadata_journal_updates_do_not_reorder_saved_previews");
     Check(store.Load().First(j => j.Id == restored.Id).CompletedAt == completionTime, "saved_preview_order_survives_restart");
     BatchChecks.Run(root, Check);
+    FolderCoverChecks.Run(root, Check);
     FileActionChecks.Run(root, Check);
     var cleanup = Job(Sample("cleanup"));
     await processor.Execute(cleanup, null, CancellationToken.None);

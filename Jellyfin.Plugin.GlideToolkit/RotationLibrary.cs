@@ -66,6 +66,19 @@ public sealed class RotationLibrary(ILibraryManager library, IMediaSourceManager
     }
     public bool HasPlayback(ResolvedVideo video) => sessions.Sessions.Any(s =>
         s.NowPlayingItem is not null && (s.NowPlayingItem.Id == video.Item.Id || string.Equals(s.NowPlayingItem.Path, video.Path, StringComparison.Ordinal)));
+    public string? CoverDirectory(Guid user, Guid id)
+    {
+        var folder = library.GetItemById<Folder>(id, user);
+        if (folder is null || folder.GetType() != typeof(Folder) || !AllowsDerivedCover(folder) ||
+            string.IsNullOrWhiteSpace(folder.Path) || !Path.IsPathFullyQualified(folder.Path)) return null;
+        return Path.GetFullPath(folder.Path);
+    }
+    private static bool AllowsDerivedCover(Folder folder)
+    {
+        if (folder.IsLocked) return false;
+        var primary = folder.GetImageInfo(ImageType.Primary, 0);
+        return primary is null || (primary.IsLocalFile && IsChild(folder.GetInternalMetadataPath(), primary.Path));
+    }
     public void Refresh(ResolvedVideo video)
     {
         // Queue a fresh probe and derived images without replacing curated text metadata.
@@ -80,10 +93,7 @@ public sealed class RotationLibrary(ILibraryManager library, IMediaSourceManager
         // Ask Jellyfin to reconsider its own derived folder image. Never remove an
         // existing picture or replace artwork supplied alongside the media.
         var path = Path.GetDirectoryName(video.Path);
-        if (path is null || library.FindByPath(path, true) is not Folder folder || folder.IsLocked) return;
-        var primary = folder.GetImageInfo(ImageType.Primary, 0);
-        if (primary is not null && (!primary.IsLocalFile ||
-            !IsChild(folder.GetInternalMetadataPath(), primary.Path))) return;
+        if (path is null || library.FindByPath(path, true) is not Folder folder || !AllowsDerivedCover(folder)) return;
         var folderOptions = new MetadataRefreshOptions(new DirectoryService(filesystem))
         {
             MetadataRefreshMode = MetadataRefreshMode.Default,

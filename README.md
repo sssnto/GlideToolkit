@@ -5,7 +5,7 @@ Glide 的独立 Jellyfin 插件，在服务器保存视频方向、生成更新�
 - 独立仓库：https://github.com/sssnto/GlideToolkit
 - 最新安装包：https://github.com/sssnto/GlideToolkit/releases/latest
 - 插件存储库地址：**https://raw.githubusercontent.com/sssnto/GlideToolkit/main/manifest.json**
-- 本地构建版本为 **1.4.0.0**，适用于 Jellyfin **12.2 / .NET 10 / Linux Docker**，ARM64 与 x64 共用托管 DLL。其他版本暂未提供匹配安装包。
+- 本地构建版本为 **1.4.1.0**，适用于 Jellyfin **12.2 / .NET 10 / Linux Docker**，ARM64 与 x64 共用托管 DLL。其他版本暂未提供匹配安装包。
 
 ## 在 Jellyfin 管理后台安装（推荐）
 
@@ -23,6 +23,14 @@ NAS 需要能访问 `raw.githubusercontent.com`、`github.com` 及 GitHub Releas
 
 1.1.1 仅增加独立发布和存储库安装，旋转处理与 1.1.0 相同；未增加新的文件写入范围。新安装包允许 Jellyfin 按其插件更新设置检查后续版本，管理员仍可选择手动更新。
 
+
+## 1.4.1 历史目录封面
+
+升级插件并重启 Jellyfin 后，新版 Glide 在打开家庭视频目录时查询旋转历史。无需重做旋转、清除缓存或还原已清理的备份。插件从已有任务记录建立内存索引，不遍历媒体卷。旋转和还原成功后，下一次查询会更新索引。
+
+- `GET /GlideToolkit/Capabilities` 返回 `folderRotationCovers`。有旋转权限的用户可以向 `POST /GlideToolkit/Folders/RotationCovers` 提交 `folderIds`，每批最多 100 个目录 ID。
+- 只返回本账号可访问的目录、主版本视频 ID 和修订摘要。优先使用本层最新保存的视频，其次查找子目录。跳过锁定的目录和由媒体目录或外部来源提供的封面。
+- Glide 通过现有的 `RotationPreview` 接口获取当前画面。查询不写入媒体文件或 Jellyfin 的封面，其他客户端的封面显示仍由 Jellyfin 管理。
 
 ## 1.4.0 旋转成功后清理原片副本
 
@@ -99,10 +107,10 @@ Jellyfin 服务器端的无重编码视频方向保存。Glide 播放器只提�
 
 ## 在 NAS 手动安装
 
-1. 等待已有任务完成并停止 Jellyfin 容器，解压 `GlideToolkit-1.4.0-Jellyfin-12.2.zip`。
+1. 等待已有任务完成并停止 Jellyfin 容器，解压 `GlideToolkit-1.4.1-Jellyfin-12.2.zip`。
 2. 在 NAS 的 Docker 管理界面查明容器内 `/config` 对应的 NAS 配置目录，以实际卷映射为准。
-3. 升级时，将包内 DLL 和 `meta.json` 替换到**现有** Glide Toolkit 插件目录；保留配置、数据卷、任务记录和媒体备份。不要再建第二份插件。首次安装可在配置目录的 `plugins/GlideToolkit_1.4.0.0` 放置这两个文件，不复制 Jellyfin 依赖 DLL。
-4. 启动容器，在“我的插件”确认 **1.4.0.0**。LinuxServer.io 或定制镜像的插件路径，以控制台实际配置为准。
+3. 升级时，将包内 DLL 和 `meta.json` 替换到**现有** Glide Toolkit 插件目录；保留配置、数据卷、任务记录和媒体备份。不要再建第二份插件。首次安装可在配置目录的 `plugins/GlideToolkit_1.4.1.0` 放置这两个文件，不复制 Jellyfin 依赖 DLL。
+4. 启动容器，在“我的插件”确认 **1.4.1.0**。LinuxServer.io 或定制镜像的插件路径，以控制台实际配置为准。
 5. 旋转授权继续沿用；批量移动和删除需要管理员在插件设置中**单独开启家庭视频文件整理**。普通用户需填入相应的文件整理用户 ID，旋转用户列表不授予整理权限。
 6. “允许修改的容器内目录”可限制范围，例如 `/media/home-videos`。留空时仍限于用户可见、已入库的服务器文件。这里填写容器内路径，不填 WebDAV 地址或宿主机路径。
 7. 媒体卷、原文件及父目录需可写。先用可覆盖副本验证。批量移动不跨卷复制，删除保留回收文件；原有旋转仍需为备份和临时文件预留约两倍原文件空间。

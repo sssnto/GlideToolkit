@@ -32,6 +32,14 @@ public sealed class RotationBatchController(RotationLibrary library, RotationJob
         }
         return states.Values.ToArray();
     });
+    public sealed record FolderCoverRequest(Guid[] FolderIds);
+    [HttpPost("Folders/RotationCovers"), RequestSizeLimit(16 * 1024)]
+    public IActionResult Covers([FromBody] FolderCoverRequest request, CancellationToken token) => Guard(user =>
+    {
+        if (request.FolderIds is not { Length: > 0 and <= 100 } || request.FolderIds.Contains(Guid.Empty))
+            throw new RotationException("invalid_request");
+        return jobs.FolderCovers(user, request.FolderIds.Distinct(), token).ToArray();
+    });
     [HttpGet("Items/{itemId}/RotationPreview")]
     public async Task<IActionResult> Preview(string itemId, [FromQuery] string revision, CancellationToken token)
     {
