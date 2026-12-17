@@ -12,6 +12,7 @@ namespace Jellyfin.Plugin.GlideToolkit;
 public sealed class PluginConfiguration : BasePluginConfiguration
 {
     public bool Enabled { get; set; } = true;
+    public bool SyncFolderCovers { get; set; } = true;
     public bool FileManagementEnabled { get; set; } = false;
     public string[] FileManagementUserIds { get; set; } = [];
     public string[] AllowedUserIds { get; set; } = [];
@@ -46,5 +47,7 @@ public sealed class Services : IPluginServiceRegistrator
         services.AddSingleton<RotationProcessor>();
         services.AddSingleton<RotationJobs>();
         services.AddHostedService(provider => provider.GetRequiredService<RotationJobs>());
+        services.AddSingleton<FolderCoverWriter>();
+        services.AddHostedService(provider => provider.GetRequiredService<FolderCoverWriter>());
     }
 }

@@ -8,11 +8,19 @@ namespace Jellyfin.Plugin.GlideToolkit;
 [ApiController]
 [Route("GlideToolkit")]
 [Authorize]
-public sealed class RotationController(RotationLibrary library, RotationJobs jobs) : ControllerBase
+public sealed class RotationController(RotationLibrary library, RotationJobs jobs, FolderCoverWriter covers) : ControllerBase
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    [HttpGet("Folders/CoverSync")]
+    public IActionResult CoverStatus() => Guard(() => { library.RequireAdministrator(User); return covers.Status; });
+
+    public sealed record CoverSyncRequest(bool IncludeUnmatched);
+    [HttpPost("Folders/CoverSync")]
+    public IActionResult SyncCovers([FromBody] CoverSyncRequest request)
+        => Guard(() => covers.Schedule(RotationLibrary.UserId(User), request.IncludeUnmatched), 202);
+
     [HttpGet("Capabilities")]
-    public IActionResult Capabilities() => Guard(() => new RotationCapability(1, "1.4.1", library.Allowed(User) && jobs.Ready && OperatingSystem.IsLinux(),
+    public IActionResult Capabilities() => Guard(() => new RotationCapability(1, "1.5.0", library.Allowed(User) && jobs.Ready && OperatingSystem.IsLinux(),
         !library.Allowed(User) ? "permission_denied" : !jobs.Ready ? "server_preparing" : !OperatingSystem.IsLinux() ? "platform_unsupported" : null,
         SupportedExtensions: ["mp4", "mov", "m4v"]));
 
@@ -21,7 +29,7 @@ public sealed class RotationController(RotationLibrary library, RotationJobs job
     {
         if (!jobs.Ready) throw new RotationException("server_preparing");
         var video = library.Resolve(User, itemId, mediaSourceId);
-        return new RotationCapability(1, "1.4.1", true, null, itemId, video.SourceId, Path.GetFileName(video.Path),
+        return new RotationCapability(1, "1.5.0", true, null, itemId, video.SourceId, Path.GetFileName(video.Path),
             RotationFiles.Version(video.Path), new FileInfo(video.Path).Length, ["mp4", "mov", "m4v"]);
     });
 

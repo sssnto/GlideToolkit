@@ -12,6 +12,17 @@ public sealed class RotationJobs(RotationStore store, RotationProcessor processo
     private readonly object _sync = new();
     private readonly Dictionary<Guid, RotationJob> _jobs = [];
     private FolderRotationIndex? _folderIndex;
+    internal FolderRotationIndex FolderIndex()
+    {
+        lock (_sync) return _folderIndex ??= new FolderRotationIndex(_jobs.Values);
+    }
+    internal sealed record CoverRequest(RotationJob? Job = null, Guid? IncludeUnmatchedBy = null);
+    internal Channel<CoverRequest> CoverChanges { get; } = Channel.CreateUnbounded<CoverRequest>(new UnboundedChannelOptions { SingleReader = true });
+    private void CoverChanged(RotationJob job)
+    {
+        lock (_sync) _folderIndex = null;
+        CoverChanges.Writer.TryWrite(new(job));
+    }
     private readonly Channel<Guid> _queue = Channel.CreateUnbounded<Guid>(new UnboundedChannelOptions { SingleReader = true });
     private bool _ready;
     private readonly SemaphoreSlim _recovery = new(1, 1);
@@ -103,8 +114,7 @@ public sealed class RotationJobs(RotationStore store, RotationProcessor processo
     public sealed record FolderCover(string FolderId, string ItemId, string Revision);
     public IEnumerable<FolderCover> FolderCovers(Guid user, IEnumerable<Guid> folders, CancellationToken token)
     {
-        FolderRotationIndex index;
-        lock (_sync) index = _folderIndex ??= new FolderRotationIndex(_jobs.Values);
+        var index = FolderIndex();
         foreach (var folderId in folders)
         {
             token.ThrowIfCancellationRequested();
@@ -180,7 +190,7 @@ public sealed class RotationJobs(RotationStore store, RotationProcessor processo
             await processor.Recover(job, token).ConfigureAwait(false);
             if (job.State == "completed")
             {
-                lock (_sync) _folderIndex = null;
+                CoverChanged(job);
                 try { library.Refresh(library.Resolve(job.UserId, job.Request.ItemId, job.Request.MediaSourceId)); job.RefreshPending = false; store.Save(job); } catch { }
             }
             return job.Status();
@@ -225,7 +235,7 @@ public sealed class RotationJobs(RotationStore store, RotationProcessor processo
                         library.Revalidate(job);
                         if (library.HasPlayback(video)) throw new RotationException("active_playback");
                     }).ConfigureAwait(false);
-                    lock (_sync) _folderIndex = null;
+                    CoverChanged(job);
                     // The completed journal already has RefreshPending set. A
                     // metadata failure must never undo the committed result.
                     try { library.Refresh(video); job.RefreshPending = false; store.Save(job); }

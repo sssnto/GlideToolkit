@@ -4,7 +4,8 @@ namespace Jellyfin.Plugin.GlideToolkit.Core;
 // backup files: old completions and auto-cleaned originals work identically.
 internal sealed class FolderRotationIndex
 {
-    private readonly Dictionary<(Guid User, string Directory), List<RotationJob>> _byFolder = [];
+    private readonly Dictionary<string, List<RotationJob>> _byFolder = new(StringComparer.Ordinal);
+    internal IEnumerable<string> Directories => _byFolder.Keys;
 
     internal FolderRotationIndex(IEnumerable<RotationJob> history)
     {
@@ -17,23 +18,32 @@ internal sealed class FolderRotationIndex
                 !Guid.TryParse(job.Request.ItemId, out var item) ||
                 !Guid.TryParse(job.Request.MediaSourceId, out var source) || item != source ||
                 !Path.IsPathFullyQualified(job.Root) || !Path.IsPathFullyQualified(job.Path)) continue;
-            var root = Path.TrimEndingDirectorySeparator(job.Root);
-            var prefix = Path.EndsInDirectorySeparator(root) ? root : root + Path.DirectorySeparatorChar;
-            if (!job.Path.StartsWith(prefix, StringComparison.Ordinal)) continue;
-            for (var parent = Path.GetDirectoryName(job.Path); parent is not null; parent = Path.GetDirectoryName(parent))
+            foreach (var parent in Parents(job))
             {
-                var key = (job.UserId, parent);
-                if (!_byFolder.TryGetValue(key, out var list)) _byFolder[key] = list = [];
+                if (!_byFolder.TryGetValue(parent, out var list)) _byFolder[parent] = list = [];
                 list.Add(job);
-                if (parent == root) break;
             }
         }
     }
 
-    internal IEnumerable<RotationJob> Candidates(Guid user, string path)
+    internal static IEnumerable<string> Parents(RotationJob job)
+    {
+        var root = Path.TrimEndingDirectorySeparator(job.Root);
+        var prefix = Path.EndsInDirectorySeparator(root) ? root : root + Path.DirectorySeparatorChar;
+        if (!job.Path.StartsWith(prefix, StringComparison.Ordinal) || Path.GetFullPath(job.Path) != job.Path) yield break;
+        for (var parent = Path.GetDirectoryName(job.Path); parent is not null; parent = Path.GetDirectoryName(parent))
+        {
+            yield return parent;
+            if (parent == root) break;
+        }
+    }
+
+    internal IEnumerable<RotationJob> Candidates(Guid user, string path) => Candidates(path).Where(j => j.UserId == user);
+
+    internal IEnumerable<RotationJob> Candidates(string path)
     {
         var directory = Path.TrimEndingDirectorySeparator(path);
-        if (!_byFolder.TryGetValue((user, directory), out var entries)) return [];
+        if (!_byFolder.TryGetValue(directory, out var entries)) return [];
         // Prefer a direct child, then the newest descendant of a container folder.
         return entries.Where(j => Path.GetDirectoryName(j.Path) == directory)
             .Concat(entries.Where(j => Path.GetDirectoryName(j.Path) != directory));

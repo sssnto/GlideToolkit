@@ -9,7 +9,7 @@ public sealed class FileManagementController(FileManagementLibrary library, File
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     [HttpGet("Capabilities")]
-    public IActionResult Capabilities() => new JsonResult(new { protocolVersion = 1, pluginVersion = "1.4.1.0", available = library.Allowed(RotationLibrary.UserId(User)), ready = jobs.Ready, maximumItems = 500, softDelete = true, sameLibraryOnly = true }, Json);
+    public IActionResult Capabilities() => new JsonResult(new { protocolVersion = 1, pluginVersion = "1.5.0.0", available = library.Allowed(RotationLibrary.UserId(User)), ready = jobs.Ready, maximumItems = 500, softDelete = true, sameLibraryOnly = true }, Json);
     public sealed record InspectRequest(string[] ItemIds);
     [HttpPost("Inspect"), RequestSizeLimit(64 * 1024)]
     public IActionResult Inspect([FromBody] InspectRequest request) => Guard(user => jobs.Inspect(user, request.ItemIds));

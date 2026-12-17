@@ -8,6 +8,14 @@
 <div class="inputContainer"><label class="inputLabel" for="GlideUsers">额外授权用户 ID（每行一个）</label><textarea is="emby-textarea" id="GlideUsers"></textarea><div class="fieldDescription">管理员默认可用。普通用户需显式授权，且仍受原有媒体库可见性限制。</div></div>
 <div class="inputContainer"><label class="inputLabel" for="GlideRoots">允许修改的容器内目录（每行一个）</label><textarea is="emby-textarea" id="GlideRoots"></textarea><div class="fieldDescription">留空表示已有媒体库中的本地文件。填写后进一步限制范围；不接受网络链接和符号链接。</div></div>
 <p>旋转时会在 .glide-rotation 目录中备份原片。新版 Glide 发起的单个和批量旋转在替换并校验成功后会自动删除本次原片副本，之后无法从该副本还原。历史备份仍保留，任务记录保存在 Jellyfin 数据目录。</p>
+<h3>家庭视频目录封面</h3>
+<div class="checkboxContainer"><label><input is="emby-checkbox" type="checkbox" id="GlideSyncCovers"><span>把校正后的目录封面保存到 Jellyfin</span></label></div>
+<p>服务器启动时检查历史记录，旋转和还原后自动更新目录及上层目录。所有能访问目录的客户端共享主图。锁定目录、媒体目录自带的海报和外部图片会保留。关闭后，已保存的主图仍然有效。</p>
+<p>自动修复仅处理无图目录、Glide 生成的封面和能与子项缩略图核对一致的内部海报。首次替换的内部海报会备份在 Jellyfin 的元数据目录中。</p>
+<div class="checkboxContainer"><label><input is="emby-checkbox" type="checkbox" id="GlideUnmatched"><span>本次也替换无法核对来源的内部海报（可能包含手动上传的图片）</span></label></div>
+<button is="emby-button" type="button" class="raised" id="GlideRepairCovers">修复历史目录封面</button>
+<button is="emby-button" type="button" class="raised" id="GlideCoverStatus">查看进度</button>
+<p role="status" id="GlideCoverResult"></p>
 <h3>批量删除与移动</h3>
 <div class="checkboxContainer"><label><input is="emby-checkbox" type="checkbox" id="GlideFileManagement"><span>启用家庭视频文件整理</span></label></div>
 <div class="inputContainer"><label class="inputLabel" for="GlideFileUsers">允许整理文件的普通用户 ID（每行一个）</label><textarea is="emby-textarea" id="GlideFileUsers"></textarea></div>
@@ -31,6 +39,23 @@ const id='9e405477-411c-4c2b-8541-c3b5925f7169';
 const page=document.querySelector('#GlideToolkitPage');
 let checkedJob=null;
 const result=page.querySelector('#GlideRecoveryResult');
+const coverResult=page.querySelector('#GlideCoverResult');
+const repair=page.querySelector('#GlideRepairCovers');
+const unmatched=page.querySelector('#GlideUnmatched');
+async function covers(submit) {
+    if (submit && unmatched.checked && !window.confirm('将替换所有符合条件的历史目录中来源不明的内部海报，包括可能手动上传的图片。请先锁定希望保留的目录。确认继续？')) return;
+    repair.disabled=true;
+    try {
+        const state=await request('Folders/CoverSync',submit?'POST':'GET',submit?{includeUnmatched:unmatched.checked}:undefined);
+        if (submit) unmatched.checked=false;
+        const labels={queued:'已提交，可关闭本页',waiting:'等待服务器就绪',running:'正在修复',completed:'检查完成',disabled:'未启用封面同步'};
+        coverResult.textContent=(labels[state.state]||'等待检查')+(state.total?' · 共 '+state.total+' 个目录，已更新 '+state.updated+'，无需更新 '+state.current+'，跳过 '+state.skipped+'，失败 '+state.failed:'');
+    } catch {
+        coverResult.textContent='请使用管理员账号，确认已启用服务器旋转和封面同步并保存设置，待服务器就绪后重试。';
+    } finally {repair.disabled=false;}
+}
+repair.addEventListener('click',()=>covers(true));
+page.querySelector('#GlideCoverStatus').addEventListener('click',()=>covers(false));
 function jobId(){const value=page.querySelector('#GlideRecoveryId').value.trim();if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value))throw new Error('请填写完整的任务编号（含连字符）。');return value;}
 async function request(path,method,body){
 const response=await ApiClient.ajax({type:method||'GET',url:ApiClient.getUrl('GlideToolkit/'+path),data:body===undefined?undefined:JSON.stringify(body),contentType:'application/json',dataType:'json'});return response;
@@ -59,11 +84,11 @@ recoveryAction(async()=>showRecovery(await request('Jobs/'+value+'/RecoverMissin
 page.querySelector('#GlideRecoveryId').addEventListener('input',()=>{checkedJob=null;page.querySelector('#GlideRecoveryRestore').disabled=true;});
 page.addEventListener('pageshow',async function(){
 Dashboard.showLoadingMsg();
-try{const c=await ApiClient.getPluginConfiguration(id);page.querySelector('#GlideEnabled').checked=c.Enabled;page.querySelector('#GlideFileManagement').checked=c.FileManagementEnabled===true;page.querySelector('#GlideFileUsers').value=(c.FileManagementUserIds||[]).join('\n');page.querySelector('#GlideUsers').value=(c.AllowedUserIds||[]).join('\n');page.querySelector('#GlideRoots').value=(c.AllowedRoots||[]).join('\n');}finally{Dashboard.hideLoadingMsg();}
+try{const c=await ApiClient.getPluginConfiguration(id);page.querySelector('#GlideEnabled').checked=c.Enabled;page.querySelector('#GlideSyncCovers').checked=c.SyncFolderCovers!==false;unmatched.checked=false;covers(false);page.querySelector('#GlideFileManagement').checked=c.FileManagementEnabled===true;page.querySelector('#GlideFileUsers').value=(c.FileManagementUserIds||[]).join('\n');page.querySelector('#GlideUsers').value=(c.AllowedUserIds||[]).join('\n');page.querySelector('#GlideRoots').value=(c.AllowedRoots||[]).join('\n');}finally{Dashboard.hideLoadingMsg();}
 });
 page.querySelector('form').addEventListener('submit',async function(e){
 e.preventDefault();Dashboard.showLoadingMsg();
-try{const c=await ApiClient.getPluginConfiguration(id);c.Enabled=page.querySelector('#GlideEnabled').checked;c.FileManagementEnabled=page.querySelector('#GlideFileManagement').checked;c.FileManagementUserIds=page.querySelector('#GlideFileUsers').value.split('\n').map(x=>x.trim()).filter(Boolean);c.AllowedUserIds=page.querySelector('#GlideUsers').value.split('\n').map(x=>x.trim()).filter(Boolean);c.AllowedRoots=page.querySelector('#GlideRoots').value.split('\n').map(x=>x.trim()).filter(Boolean);const r=await ApiClient.updatePluginConfiguration(id,c);Dashboard.processPluginConfigurationUpdateResult(r);}finally{Dashboard.hideLoadingMsg();}
+try{const c=await ApiClient.getPluginConfiguration(id);c.Enabled=page.querySelector('#GlideEnabled').checked;c.SyncFolderCovers=page.querySelector('#GlideSyncCovers').checked;c.FileManagementEnabled=page.querySelector('#GlideFileManagement').checked;c.FileManagementUserIds=page.querySelector('#GlideFileUsers').value.split('\n').map(x=>x.trim()).filter(Boolean);c.AllowedUserIds=page.querySelector('#GlideUsers').value.split('\n').map(x=>x.trim()).filter(Boolean);c.AllowedRoots=page.querySelector('#GlideRoots').value.split('\n').map(x=>x.trim()).filter(Boolean);const r=await ApiClient.updatePluginConfiguration(id,c);Dashboard.processPluginConfigurationUpdateResult(r);}finally{Dashboard.hideLoadingMsg();}
 return false;
 });
 })();
