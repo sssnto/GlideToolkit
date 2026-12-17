@@ -15,6 +15,7 @@ public sealed class BatchEntry
     public Guid? JobId { get; set; }
     public string State { get; set; } = "queued";
     public string? ErrorCode { get; set; }
+    public string? FailureCode { get; set; }
 }
 public sealed class RotationBatch
 {
@@ -28,7 +29,7 @@ public sealed class RotationBatch
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 }
 public sealed record BatchEntryStatus(string ItemId, string? MediaSourceId, string Title, string State,
-    Guid? JobId, string? ErrorCode, string? Stage, int Progress);
+    Guid? JobId, string? ErrorCode, string? Stage, int Progress, string? FailureCode = null);
 public sealed record BatchStatus(Guid BatchId, Guid RequestId, int QuarterTurns, string State,
     int Total, int Completed, int Failed, int Remaining, int Cancelled, int NeedsVerification,
     DateTime UpdatedAt, BatchEntryStatus? Current, BatchEntryStatus[]? Items);
@@ -120,7 +121,7 @@ public sealed class RotationBatches(string directory)
                 case "retry":
                     if (batch.Entries.Any(e => e.State is "running" or "needs_verification")) throw new RotationException("file_busy");
                     foreach (var entry in batch.Entries.Where(e => e.State == "failed"))
-                    { entry.State = "queued"; entry.RequestId = Guid.NewGuid(); entry.JobId = null; entry.Version = null; entry.ErrorCode = null; }
+                    { entry.State = "queued"; entry.RequestId = Guid.NewGuid(); entry.JobId = null; entry.Version = null; entry.ErrorCode = null; entry.FailureCode = null; }
                     batch.Paused = false; batch.Cancelled = false; break;
                 default: throw new RotationException("invalid_request");
             }
@@ -147,6 +148,7 @@ public sealed class RotationBatches(string directory)
                 if (entry.State != state || entry.ErrorCode != job.ErrorCode)
                 {
                     entry.JobId = job.JobId; entry.State = state; entry.ErrorCode = job.ErrorCode;
+                    entry.FailureCode = job.ErrorCode == "invalid_container" ? job.FailureCode : null;
                     if (state == "needs_verification" || job.ErrorCode is "insufficient_space" or "write_denied" or "permission_denied") batch.Paused = true;
                     Save(batch);
                 }
@@ -176,6 +178,7 @@ public sealed class RotationBatches(string directory)
             {
                 if (error.Code is "server_preparing" or "queue_full") return;
                 item.ErrorCode = error.Code; item.State = error.Code == "uncertain_commit" ? "needs_verification" : "failed";
+                item.FailureCode = error.FailureCode;
                 if (item.State == "needs_verification" || error.Code is "insufficient_space" or "write_denied" or "permission_denied") next.Paused = true;
                 Save(next);
             }
@@ -189,7 +192,7 @@ public sealed class RotationBatches(string directory)
             .SelectMany(b => b.Entries).Where(e => ids.Contains(e.ItemId) && e.State is "queued" or "running" or "needs_verification")
             .DistinctBy(e => e.ItemId, StringComparer.OrdinalIgnoreCase).Select(e => Entry(e, null)).ToArray();
     }
-    private static BatchEntryStatus Entry(BatchEntry entry, JobStatus? job) => new(entry.ItemId, entry.MediaSourceId, entry.Title, entry.State, entry.JobId, entry.ErrorCode, job?.Stage, job?.Progress ?? 0);
+    private static BatchEntryStatus Entry(BatchEntry entry, JobStatus? job) => new(entry.ItemId, entry.MediaSourceId, entry.Title, entry.State, entry.JobId, entry.ErrorCode, job?.Stage, job?.Progress ?? 0, entry.FailureCode);
     private static BatchStatus Status(RotationBatch batch, bool detail, Func<Guid, Guid, JobStatus?>? lookup)
     {
         var entries = batch.Entries;

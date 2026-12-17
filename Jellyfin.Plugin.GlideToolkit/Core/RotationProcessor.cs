@@ -132,9 +132,10 @@ public sealed class RotationProcessor(RotationStore store, IAtomicPublication? p
     }
     public void Fail(RotationJob job, Exception error)
     {
-        job.FailureCode = error is RotationException detail ? detail.Code : error is UnauthorizedAccessException ? "write_denied" : error is IOException ? "io_failed" : "processing_failed";
+        var code = error is RotationException detail ? detail.Code : error is UnauthorizedAccessException ? "write_denied" : error is IOException ? "io_failed" : "processing_failed";
+        job.FailureCode = (error as RotationException)?.FailureCode ?? code;
         if (job.State == "committing") Update(job, "needs_verification", "needs_verification", job.Progress, "uncertain_commit");
-        else Update(job, "failed", "failed", job.Progress, job.FailureCode);
+        else Update(job, "failed", "failed", job.Progress, code);
     }
     internal static void ValidateRecoveryPaths(RotationJob job)
     {

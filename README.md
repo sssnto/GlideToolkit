@@ -5,7 +5,7 @@ Glide 的独立 Jellyfin 插件，在服务器保存视频方向、生成更新�
 - 独立仓库：https://github.com/sssnto/GlideToolkit
 - 最新安装包：https://github.com/sssnto/GlideToolkit/releases/latest
 - 插件存储库地址：**https://raw.githubusercontent.com/sssnto/GlideToolkit/main/manifest.json**
-- 本地构建版本为 **1.5.1.0**，适用于 Jellyfin **12.2 / .NET 10 / Linux Docker**，ARM64 与 x64 共用托管 DLL。其他版本暂未提供匹配安装包。
+- 本地构建版本为 **1.5.2.0**，适用于 Jellyfin **12.2 / .NET 10 / Linux Docker**，ARM64 与 x64 共用托管 DLL。其他版本暂未提供匹配安装包。
 
 ## 在 Jellyfin 管理后台安装（推荐）
 
@@ -23,6 +23,14 @@ NAS 需要能访问 `raw.githubusercontent.com`、`github.com` 及 GitHub Releas
 
 1.1.1 仅增加独立发布和存储库安装，旋转处理与 1.1.0 相同；未增加新的文件写入范围。新安装包允许 Jellyfin 按其插件更新设置检查后续版本，管理员仍可选择手动更新。
 
+
+## 1.5.2 批量旋转与封装诊断
+
+支持影片头、轨道和媒体信息内的短零填充。只有在已读完完整数据块且当前层只剩 1 至 7 个全零字节时，解析器才会跳过这些字节。声明长度越界、非零短尾和多条视频轨仍会阻止保存。
+
+升级并重启 Jellyfin 后，打开原任务，选择「重试未完成的视频」。已完成的项目会保留。旧记录没有详细原因，重试时会重新读取文件。
+
+单项与批量旋转保留原有的 `invalid_container`，并在能确定原因时提供 `failureCode`。例如 `root.no_moov` 表示缺少影片头，`trak.bounds` 表示轨道内有数据块超出边界，`mdia.tail` 表示媒体信息末尾无法解析。诊断中不包含路径、文件内容或原始数据块名称。
 
 ## 1.5.1 无损旋转兼容性
 

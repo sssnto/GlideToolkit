@@ -6,10 +6,10 @@ static class VideoMatrixChecks
     internal static void Run(byte[] original, Action<bool,string> check)
     {
         VideoMatrix.Patch Inspect(byte[] bytes, int turns = 1) => VideoMatrix.Inspect(new MemoryStream(bytes, false), turns);
-        void Reject(byte[] bytes, string code, string name)
+        void Reject(byte[] bytes, string code, string name, string? detail = null)
         {
             try { Inspect(bytes); throw new Exception(name); }
-            catch (RotationException e) { check(e.Code == code, name); }
+            catch (RotationException e) { check(e.Code == code && (detail is null || e.FailureCode == detail), name); }
         }
 
         var standard = Inspect(original);
@@ -44,7 +44,39 @@ static class VideoMatrixChecks
         var unknown = missing.ToArray();
         "unkn"u8.CopyTo(unknown.AsSpan(stsd + 16));
         Reject(unknown, "unsupported_matrix", "matrix_unsupported_sample_description");
-        Reject([.. original, 0, 0, 1, 0], "invalid_container", "matrix_nonzero_tail_is_not_padding");
-        Reject(original[..^1], "invalid_container", "matrix_truncated_box_is_not_padding");
+        // The authored fixture has ordinary 32-bit box lengths. Insert a tail at
+        // the end of one container and account for it in each enclosing length.
+        var parents = new List<int>();
+        foreach (var level in new[] { "moov", "trak", "mdia" })
+        {
+            var start = original.AsSpan().IndexOf(System.Text.Encoding.ASCII.GetBytes(level)) - 4;
+            parents.Add(start);
+            var end = start + BinaryPrimitives.ReadInt32BigEndian(original.AsSpan(start));
+            byte[] WithTail(byte[] tail)
+            {
+                byte[] result = [.. original.AsSpan(0, end), .. tail, .. original.AsSpan(end)];
+                foreach (var index in parents)
+                    BinaryPrimitives.WriteInt32BigEndian(result.AsSpan(index), BinaryPrimitives.ReadInt32BigEndian(original.AsSpan(index)) + tail.Length);
+                return result;
+            }
+            foreach (var paddingLength in new[] { 1, 4, 7 })
+            {
+                var candidate = WithTail(new byte[paddingLength]);
+                var expected = candidate.ToArray();
+                standard.Replacement.CopyTo(expected, offset);
+                using var stream = new MemoryStream(candidate);
+                VideoMatrix.Apply(stream, VideoMatrix.Inspect(stream, 1));
+                check(candidate.SequenceEqual(expected), $"matrix_only_{level}_padding_{paddingLength}");
+            }
+            Reject(WithTail([0, 1, 0, 0]), "invalid_container", $"matrix_nonzero_{level}", level + ".tail");
+            Reject(WithTail([0, 0, 0, 9, 102, 114, 101, 101]), "invalid_container", $"matrix_overrun_{level}", level + ".bounds");
+        }
+        Reject([.. original, 0, 0, 1, 0], "invalid_container", "matrix_nonzero_tail_is_not_padding", "root.tail");
+        Reject(original[..^1], "invalid_container", "matrix_truncated_box_is_not_padding", "root.bounds");
+        Reject([0, 0, 0, 8, 102, 114, 101, 101], "invalid_container", "matrix_no_movie_box", "root.no_moov");
+        Reject([.. original, .. original], "invalid_container", "matrix_duplicate_movie_box", "root.duplicate_moov");
+        var badVersion = original.ToArray();
+        badVersion[offset - 40] = 2;
+        Reject(badVersion, "invalid_container", "matrix_track_version", "tkhd.version");
     }
 }

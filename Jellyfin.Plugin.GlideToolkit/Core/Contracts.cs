@@ -43,7 +43,8 @@ public sealed class RotationJob
 }
 public sealed record RecoveryStatus(Guid JobId, string State, string? ErrorCode, string? FailureCode,
     bool OriginalExists, bool BackupExists, bool CanRecoverMissing, bool OriginalRestored);
-public sealed class RotationException(string code) : Exception(code)
+public sealed class RotationException(string code, string? failureCode = null) : Exception(code)
 {
     public string Code { get; } = code;
+    public string? FailureCode { get; } = failureCode;
 }

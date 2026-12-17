@@ -11,6 +11,15 @@ static class BatchChecks
         var queue = Open();
         BatchRequest Request(int count) => new(Guid.NewGuid(), 1, Enumerable.Range(0, count).Select(_ => new BatchItemRequest(Guid.NewGuid().ToString("N"), null, "Authored fixture")).ToArray());
         void Tick(RotationBatches? q = null) => (q ?? queue).Tick(worker.Prepare, worker.ByRequest, worker.ByJob, worker.Submit);
+        var malformed = queue.Submit(user, Request(1));
+        queue.Tick((_, _) => throw new RotationException("invalid_container", "trak.bounds"), worker.ByRequest, worker.ByJob, worker.Submit);
+        queue = Open();
+        var failed = queue.Get(user, malformed.BatchId, worker.ByJob).Items!.Single();
+        check(failed is { ErrorCode: "invalid_container", FailureCode: "trak.bounds", JobId: null }
+            && worker.Submissions == 0, "container_failure_survives_restart_without_publication");
+        var retry = queue.Change(user, malformed.BatchId, "retry", worker.ByJob, worker.ByRequest).Items!.Single();
+        check(retry is { State: "queued", ErrorCode: null, FailureCode: null }, "container_retry_resets_details");
+        queue.Change(user, malformed.BatchId, "cancel", worker.ByJob, worker.ByRequest);
         var request = Request(3) with { DeleteOriginalAfterSuccess = true }; var batch = queue.Submit(user, request);
         check(queue.Submit(user, request).BatchId == batch.BatchId, "batch_submit_idempotent");
         Reject(() => queue.Submit(user, request with { QuarterTurns = 2 }), "request_conflict", check);

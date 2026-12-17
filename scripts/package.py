@@ -71,7 +71,7 @@ def main():
     entry = {'guid': GUID, 'name': NAME, 'overview': '服务器视频方向与批量文件整理',
              'description': 'For Jellyfin 12.2 on Linux Docker. Server-side MP4/MOV/M4V rotation, durable serial queues, updated preview frames and verified backup restore. Adds separately authorized home-video move, recycle and restore. Requires explicit user authorization and writable library paths. No video transfer through the phone.',
              'owner': 'sssnto', 'category': 'General', 'versions': [{
-                 'version': assembly_version, 'changelog': 'Handle short zero padding and AVC tracks with missing display dimensions when the sample description is unambiguous. Preserve strict checks for truncated files and multiple video tracks.',
+                 'version': assembly_version, 'changelog': 'Handle short zero padding inside movie, track and media boxes. Report which container check failed on single and batch rotations. Retain strict checks for truncated boxes and multiple video tracks.',
                  'targetAbi': ABI, 'sourceUrl': f'https://github.com/{REPO}/releases/download/v{version}/{archive.name}',
                  'checksum': hashlib.md5(data).hexdigest(), 'timestamp': timestamp.strftime('%Y-%m-%dT%H:%M:%SZ')}]}
     existing = json.loads(manifest.read_text()) if manifest.exists() else []
