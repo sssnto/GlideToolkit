@@ -8,6 +8,14 @@
     "category": "General",
     "versions": [
       {
+        "version": "1.5.1.0",
+        "changelog": "Handle short zero padding and AVC tracks with missing display dimensions when the sample description is unambiguous. Preserve strict checks for truncated files and multiple video tracks.",
+        "targetAbi": "12.2.0.0",
+        "sourceUrl": "https://github.com/sssnto/GlideToolkit/releases/download/v1.5.1/GlideToolkit-1.5.1-Jellyfin-12.2.zip",
+        "checksum": "8adbe283227e4086a2a6c610a8ef644a",
+        "timestamp": "2026-12-17T21:24:31Z"
+      },
+      {
         "version": "1.5.0.0",
         "changelog": "Persist home-video folder covers in Jellyfin for all clients after rotations and restores. Backfill history, protect locked and custom images and expose repair progress in plugin settings.",
         "targetAbi": "12.2.0.0",
