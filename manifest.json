@@ -8,6 +8,14 @@
     "category": "General",
     "versions": [
       {
+        "version": "1.5.0.0",
+        "changelog": "Persist home-video folder covers in Jellyfin for all clients after rotations and restores. Backfill history, protect locked and custom images and expose repair progress in plugin settings.",
+        "targetAbi": "12.2.0.0",
+        "sourceUrl": "https://github.com/sssnto/GlideToolkit/releases/download/v1.5.0/GlideToolkit-1.5.0-Jellyfin-12.2.zip",
+        "checksum": "473dffe29e621d9313b7c948e26d71bb",
+        "timestamp": "2026-12-17T14:01:09Z"
+      },
+      {
         "version": "1.4.1.0",
         "changelog": "Find historical folder covers from verified rotation records, including nested folders and cleaned originals. Keep locked and external artwork intact.",
         "targetAbi": "12.2.0.0",
