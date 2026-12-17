@@ -20,7 +20,7 @@ public sealed class RotationController(RotationLibrary library, RotationJobs job
         => Guard(() => covers.Schedule(RotationLibrary.UserId(User), request.IncludeUnmatched), 202);
 
     [HttpGet("Capabilities")]
-    public IActionResult Capabilities() => Guard(() => new RotationCapability(1, "1.5.0", library.Allowed(User) && jobs.Ready && OperatingSystem.IsLinux(),
+    public IActionResult Capabilities() => Guard(() => new RotationCapability(1, "1.5.1", library.Allowed(User) && jobs.Ready && OperatingSystem.IsLinux(),
         !library.Allowed(User) ? "permission_denied" : !jobs.Ready ? "server_preparing" : !OperatingSystem.IsLinux() ? "platform_unsupported" : null,
         SupportedExtensions: ["mp4", "mov", "m4v"]));
 
@@ -29,7 +29,7 @@ public sealed class RotationController(RotationLibrary library, RotationJobs job
     {
         if (!jobs.Ready) throw new RotationException("server_preparing");
         var video = library.Resolve(User, itemId, mediaSourceId);
-        return new RotationCapability(1, "1.5.0", true, null, itemId, video.SourceId, Path.GetFileName(video.Path),
+        return new RotationCapability(1, "1.5.1", true, null, itemId, video.SourceId, Path.GetFileName(video.Path),
             RotationFiles.Version(video.Path), new FileInfo(video.Path).Length, ["mp4", "mov", "m4v"]);
     });
 

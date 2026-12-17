@@ -10,11 +10,11 @@ public static class VideoMatrix
     public static Patch Inspect(Stream file, int turns)
     {
         if (turns is < 0 or > 3) throw new RotationException("invalid_angle");
-        var movies = Boxes(file, 0, file.Length).Where(b => b.Type == "moov").ToArray();
+        var movies = Boxes(file, 0, file.Length, allowEndPadding: true).Where(b => b.Type == "moov").ToArray();
         if (movies.Length != 1) throw new RotationException("invalid_container");
         var children = Boxes(file, movies[0].Payload, movies[0].End);
         if (children.Any(b => b.Type == "cmov")) throw new RotationException("unsupported_format");
-        var videoHeaders = new List<Box>();
+        var videoHeaders = new List<(Box Header, Box Media)>();
         foreach (var track in children.Where(b => b.Type == "trak"))
         {
             var parts = Boxes(file, track.Payload, track.End);
@@ -25,10 +25,10 @@ public static class VideoMatrix
             if (System.Text.Encoding.ASCII.GetString(Read(file, handlers[0].Payload + 8, 4)) != "vide") continue;
             var headers = parts.Where(b => b.Type == "tkhd").ToArray();
             if (headers.Length != 1) throw new RotationException("invalid_container");
-            videoHeaders.Add(headers[0]);
+            videoHeaders.Add((headers[0], media[0]));
         }
         if (videoHeaders.Count != 1) throw new RotationException(videoHeaders.Count > 1 ? "multiple_video_tracks" : "invalid_container");
-        var header = videoHeaders[0];
+        var (header, videoMedia) = videoHeaders[0];
         var version = Read(file, header.Payload, 1)[0];
         if (version > 1) throw new RotationException("invalid_container");
         var offset = header.Payload + (version == 1 ? 52 : 40);
@@ -37,7 +37,13 @@ public static class VideoMatrix
         var matrix = Enumerable.Range(0, 9).Select(i => (long)BinaryPrimitives.ReadInt32BigEndian(data.AsSpan(i * 4, 4))).ToArray();
         var w = BinaryPrimitives.ReadUInt32BigEndian(data.AsSpan(36, 4));
         var h = BinaryPrimitives.ReadUInt32BigEndian(data.AsSpan(40, 4));
-        if (w == 0 || h == 0 || matrix[2] != 0 || matrix[5] != 0 || matrix[8] != 1 << 30) throw new RotationException("unsupported_matrix");
+        if (matrix[2] != 0 || matrix[5] != 0 || matrix[8] != 1 << 30) throw new RotationException("unsupported_matrix");
+        if (w == 0 || h == 0)
+        {
+            var size = AvcDimensions(file, videoMedia);
+            if ((w != 0 && w != size.Width) || (h != 0 && h != size.Height)) throw new RotationException("unsupported_matrix");
+            (w, h) = size;
+        }
         long a = matrix[0], b = matrix[1], c = matrix[3], d = matrix[4], tx = matrix[6], ty = matrix[7];
         if (new[] { a, b, c, d }.Any(v => Math.Abs(v) > 8 * 65536) || a * d - b * c == 0) throw new RotationException("unsupported_matrix");
         for (var i = 0; i < turns; i++) (a, b, c, d, tx, ty) = (-b, a, -d, c, -ty, tx);
@@ -55,12 +61,54 @@ public static class VideoMatrix
         if (file.Length != patch.FileSize || !Read(file, patch.Offset, 36).SequenceEqual(patch.Original)) throw new RotationException("file_changed");
         file.Position = patch.Offset; file.Write(patch.Replacement); file.Flush();
     }
-    private static List<Box> Boxes(Stream file, long from, long end)
+    // Some AVC files leave the tkhd display size unset. Only use a single,
+    // unambiguous visual sample entry on the same video track. Its dimensions
+    // are used for translation only, never written back into the sample table.
+    private static (uint Width, uint Height) AvcDimensions(Stream file, Box media)
+    {
+        var parent = media;
+        foreach (var type in new[] { "minf", "stbl", "stsd" })
+        {
+            var matches = Boxes(file, parent.Payload, parent.End).Where(b => b.Type == type).ToArray();
+            if (matches.Length != 1) throw new RotationException("unsupported_matrix");
+            parent = matches[0];
+        }
+        if (parent.End - parent.Payload < 8 || BinaryPrimitives.ReadUInt64BigEndian(Read(file, parent.Payload, 8)) != 1)
+            throw new RotationException("unsupported_matrix"); // version/flags 0, entry count 1
+        var entries = Boxes(file, parent.Payload + 8, parent.End);
+        if (entries.Count != 1 || entries[0].Type is not ("avc1" or "avc3") || entries[0].End - entries[0].Payload < 78)
+            throw new RotationException("unsupported_matrix");
+        var entry = entries[0];
+        var extensions = Boxes(file, entry.Payload + 78, entry.End);
+        if (extensions.Count(b => b.Type == "avcC") != 1 || extensions.Any(b => b.Type == "clap"))
+            throw new RotationException("unsupported_matrix");
+        foreach (var aspect in extensions.Where(b => b.Type == "pasp"))
+        {
+            if (aspect.End - aspect.Payload != 8) throw new RotationException("unsupported_matrix");
+            var spacing = Read(file, aspect.Payload, 8);
+            var horizontal = BinaryPrimitives.ReadUInt32BigEndian(spacing);
+            if (horizontal == 0 || horizontal != BinaryPrimitives.ReadUInt32BigEndian(spacing.AsSpan(4)))
+                throw new RotationException("unsupported_matrix");
+        }
+        var size = Read(file, entry.Payload + 24, 4);
+        var width = BinaryPrimitives.ReadUInt16BigEndian(size);
+        var height = BinaryPrimitives.ReadUInt16BigEndian(size.AsSpan(2));
+        if (width == 0 || height == 0) throw new RotationException("unsupported_matrix");
+        return ((uint)width << 16, (uint)height << 16);
+    }
+
+    private static List<Box> Boxes(Stream file, long from, long end, bool allowEndPadding = false)
     {
         var result = new List<Box>(); var offset = from;
         while (offset < end)
         {
-            if (end - offset < 8 || result.Count >= 100000) throw new RotationException("invalid_container");
+            if (end - offset < 8)
+            {
+                // Only skip a short zero-filled tail after a complete top-level box.
+                if (allowEndPadding && result.Count > 0 && Read(file, offset, (int)(end - offset)).All(b => b == 0)) break;
+                throw new RotationException("invalid_container");
+            }
+            if (result.Count >= 100000) throw new RotationException("invalid_container");
             var bytes = Read(file, offset, 8);
             long size = BinaryPrimitives.ReadUInt32BigEndian(bytes); long header = 8;
             if (size == 1)

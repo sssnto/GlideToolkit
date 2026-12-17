@@ -5,7 +5,7 @@ Glide 的独立 Jellyfin 插件，在服务器保存视频方向、生成更新�
 - 独立仓库：https://github.com/sssnto/GlideToolkit
 - 最新安装包：https://github.com/sssnto/GlideToolkit/releases/latest
 - 插件存储库地址：**https://raw.githubusercontent.com/sssnto/GlideToolkit/main/manifest.json**
-- 本地构建版本为 **1.5.0.0**，适用于 Jellyfin **12.2 / .NET 10 / Linux Docker**，ARM64 与 x64 共用托管 DLL。其他版本暂未提供匹配安装包。
+- 本地构建版本为 **1.5.1.0**，适用于 Jellyfin **12.2 / .NET 10 / Linux Docker**，ARM64 与 x64 共用托管 DLL。其他版本暂未提供匹配安装包。
 
 ## 在 Jellyfin 管理后台安装（推荐）
 
@@ -23,6 +23,12 @@ NAS 需要能访问 `raw.githubusercontent.com`、`github.com` 及 GitHub Releas
 
 1.1.1 仅增加独立发布和存储库安装，旋转处理与 1.1.0 相同；未增加新的文件写入范围。新安装包允许 Jellyfin 按其插件更新设置检查后续版本，管理员仍可选择手动更新。
 
+
+## 1.5.1 无损旋转兼容性
+
+视频能正常播放时，保存方向仍需检查文件封装、视频轨和方向矩阵。本版兼容完整顶层数据块后不足 8 字节的全零填充。AVC 视频轨缺少显示尺寸时，仅在同一轨道有唯一、尺寸明确的 avc1 或 avc3 样本描述，且没有裁切、非方形像素或尺寸冲突时使用该尺寸计算旋转平移量。原文件中只修改 36 字节的方向矩阵。
+
+如果仍有未完成项，请查看单条旋转任务的错误码。unsupported_format 表示文件格式或压缩影片头不受支持，invalid_container 表示封装结构无法完整解析，multiple_video_tracks 表示有多条视频轨，unsupported_matrix 表示无法安全计算显示变换。改变文件后缀不会转换封装。
 
 ## 1.5.0 共享 Jellyfin 目录封面
 

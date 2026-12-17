@@ -21,6 +21,7 @@ string Sample(string name) { var file = Path.Combine(root, name + ".mp4"); File.
 try
 {
     var file = Sample("rotation"); var original = await File.ReadAllBytesAsync(file);
+    VideoMatrixChecks.Run(original, Check);
     var store = new RotationStore(Path.Combine(root, "journal")); var processor = new RotationProcessor(store);
     var first = Job(file); await processor.Execute(first, null, CancellationToken.None);
     Check(first.State == "completed", "rotation_completed");
