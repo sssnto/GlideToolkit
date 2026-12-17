@@ -8,6 +8,14 @@
     "category": "General",
     "versions": [
       {
+        "version": "1.5.2.0",
+        "changelog": "Handle short zero padding inside movie, track and media boxes. Report which container check failed on single and batch rotations. Retain strict checks for truncated boxes and multiple video tracks.",
+        "targetAbi": "12.2.0.0",
+        "sourceUrl": "https://github.com/sssnto/GlideToolkit/releases/download/v1.5.2/GlideToolkit-1.5.2-Jellyfin-12.2.zip",
+        "checksum": "4febf608cf1fd50d06a9576107ce781f",
+        "timestamp": "2026-12-17T23:08:52Z"
+      },
+      {
         "version": "1.5.1.0",
         "changelog": "Handle short zero padding and AVC tracks with missing display dimensions when the sample description is unambiguous. Preserve strict checks for truncated files and multiple video tracks.",
         "targetAbi": "12.2.0.0",
