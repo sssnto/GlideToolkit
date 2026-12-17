@@ -8,6 +8,14 @@
     "category": "General",
     "versions": [
       {
+        "version": "1.4.1.0",
+        "changelog": "Find historical folder covers from verified rotation records, including nested folders and cleaned originals. Keep locked and external artwork intact.",
+        "targetAbi": "12.2.0.0",
+        "sourceUrl": "https://github.com/sssnto/GlideToolkit/releases/download/v1.4.1/GlideToolkit-1.4.1-Jellyfin-12.2.zip",
+        "checksum": "4d80a76c3736c110ea0758fe6a25f913",
+        "timestamp": "2026-12-17T10:14:42Z"
+      },
+      {
         "version": "1.4.0.0",
         "changelog": "Run confirmed cleanup jobs on the server with restart recovery, grouped deletion and progress. New clients can discard original copies after verified rotation.",
         "targetAbi": "12.2.0.0",
