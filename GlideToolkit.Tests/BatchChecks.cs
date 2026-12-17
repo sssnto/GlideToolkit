@@ -11,7 +11,7 @@ static class BatchChecks
         var queue = Open();
         BatchRequest Request(int count) => new(Guid.NewGuid(), 1, Enumerable.Range(0, count).Select(_ => new BatchItemRequest(Guid.NewGuid().ToString("N"), null, "Authored fixture")).ToArray());
         void Tick(RotationBatches? q = null) => (q ?? queue).Tick(worker.Prepare, worker.ByRequest, worker.ByJob, worker.Submit);
-        var request = Request(3); var batch = queue.Submit(user, request);
+        var request = Request(3) with { DeleteOriginalAfterSuccess = true }; var batch = queue.Submit(user, request);
         check(queue.Submit(user, request).BatchId == batch.BatchId, "batch_submit_idempotent");
         Reject(() => queue.Submit(user, request with { QuarterTurns = 2 }), "request_conflict", check);
         Reject(() => queue.Submit(user, request with { RequestId = Guid.NewGuid() }), "file_busy", check);
@@ -20,6 +20,7 @@ static class BatchChecks
         var duplicate = request.Items[0];
         Reject(() => queue.Submit(user, new(Guid.NewGuid(), 1, [duplicate, duplicate with { ItemId = Guid.Parse(duplicate.ItemId).ToString("D") }])), "invalid_batch", check);
         Tick(); var first = queue.Get(user, batch.BatchId, worker.ByJob);
+        check(worker.DeleteOriginal, "batch_passes_cleanup_to_rotation");
         check(worker.Submissions == 1 && first.Current is not null && first.Remaining == 3, "batch_only_one_child_dispatched");
         Tick(); Tick(); check(worker.Submissions == 1, "batch_never_parallelizes_large_files");
         queue.Change(user, batch.BatchId, "pause", worker.ByJob, worker.ByRequest);
@@ -29,6 +30,7 @@ static class BatchChecks
         queue = Open(); Tick(); check(worker.Submissions == 1, "pause_survives_server_restart");
         queue.Change(user, batch.BatchId, "resume", worker.ByJob, worker.ByRequest); Tick();
         var second = queue.Get(user, batch.BatchId, worker.ByJob).Current!;
+        check(worker.DeleteOriginal, "batch_retains_cleanup_after_restart");
         queue.Change(user, batch.BatchId, "cancel", worker.ByJob, worker.ByRequest);
         worker.Complete(second.JobId!.Value); Tick();
         var cancelled = queue.Get(user, batch.BatchId, worker.ByJob);
@@ -93,6 +95,7 @@ static class BatchChecks
         private readonly Dictionary<Guid, JobStatus> _requests = [];
         public int Submissions;
         public bool DropResponse;
+        public bool DeleteOriginal;
         public BatchPrepared Prepare(Guid user, BatchEntry entry) => new(entry.ItemId, entry.ItemId, "fixture-version", entry.Title);
         public JobStatus? ByRequest(Guid user, Guid request) => _requests.GetValueOrDefault(request);
         public JobStatus? ByJob(Guid user, Guid id) => _requests.Values.FirstOrDefault(j => j.JobId == id);
@@ -100,6 +103,7 @@ static class BatchChecks
         {
             if (_requests.TryGetValue(request.RequestId, out var prior)) return prior;
             Submissions++;
+            DeleteOriginal = request.DeleteOriginalAfterSuccess;
             var job = new JobStatus(Guid.NewGuid(), request.RequestId, request.ItemId, request.MediaSourceId, "running", "backing_up", 10, null, false, false, DateTime.UtcNow, "SameDirectoryRename", null);
             _requests.Add(request.RequestId, job);
             if (DropResponse) { DropResponse = false; throw new IOException("lost_response"); }

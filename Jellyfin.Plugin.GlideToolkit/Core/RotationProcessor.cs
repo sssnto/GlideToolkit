@@ -71,11 +71,44 @@ public sealed class RotationProcessor(RotationStore store, IAtomicPublication? p
         else _publication.RenameSameDirectory(job.StageFile, file);
         Durability.SyncDirectory(Path.GetDirectoryName(file)!);
         Durability.SyncDirectory(work);
+        job.SavedVersion = RotationFiles.Version(file);
+        MediaCleanup? copies = null;
+        if (job.Request.DeleteOriginalAfterSuccess && restore is null && job.Request.RestoreJobId is null)
+        {
+            // Capture the identities before the mandatory readback. The final
+            // purge checks this same snapshot again after all three digests.
+            try { copies = MediaCleanup.RotationSnapshot(job, job); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or RotationException) { }
+        }
         if (await RotationFiles.DigestFile(file, CancellationToken.None).ConfigureAwait(false) != job.SavedDigest) throw new RotationException("verification_failed");
         if (job.PublicationMode == PublicationMode.Exchange && await RotationFiles.DigestFile(job.StageFile, CancellationToken.None).ConfigureAwait(false) != job.OriginalDigest) throw new RotationException("verification_failed");
-        job.SavedVersion = RotationFiles.Version(file);
+        if (RotationFiles.Version(file) != job.SavedVersion) throw new RotationException("verification_failed");
         job.RefreshPending = true;
-        Update(job, "completed", "completed", 100);
+        job.CleaningBackup = copies is not null;
+        try
+        {
+            Update(job, "completed", "completed", 100);
+            if (copies is not null)
+            {
+                try
+                {
+                    // Only the current publication may reuse the hashes we just
+                    // verified. A separate cleanup job must verify all files.
+                    if (await RotationFiles.DigestFile(job.BackupFile, token).ConfigureAwait(false) != job.OriginalDigest) return;
+                    token.ThrowIfCancellationRequested();
+                    copies.Purge(MediaCleanup.Rotation(job, job), () => { });
+                    // Saved with the normal metadata refresh. If interrupted,
+                    // a missing marker simply falls back to a filesystem check.
+                    job.OriginalCopiesRemoved = true;
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or RotationException or OperationCanceledException)
+                {
+                    // The new video and completed journal are already durable.
+                    // Any remaining backup stays available in the cleanup list.
+                }
+            }
+        }
+        finally { job.CleaningBackup = false; }
     }
     public async Task Recover(RotationJob job, CancellationToken token)
     {

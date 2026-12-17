@@ -36,6 +36,8 @@ public sealed class Services : IPluginServiceRegistrator
         services.AddSingleton<FileActionStore>(provider => new FileActionStore(Path.Combine(provider.GetRequiredService<IApplicationPaths>().DataPath, "glide-file-actions")));
         services.AddSingleton<FileManagementJobs>();
         services.AddHostedService(provider => provider.GetRequiredService<FileManagementJobs>());
+        services.AddSingleton(provider => new CleanupQueue(Path.Combine(provider.GetRequiredService<IApplicationPaths>().DataPath, "glide-cleanup-jobs")));
+        services.AddHostedService<CleanupDispatcher>();
         services.AddSingleton<RotationLibrary>();
         services.AddSingleton<RotationStore>(provider => new RotationStore(Path.Combine(provider.GetRequiredService<IApplicationPaths>().DataPath, "glide-rotation-jobs")));
         services.AddSingleton<RotationBatches>(provider => new RotationBatches(Path.Combine(provider.GetRequiredService<IApplicationPaths>().DataPath, "glide-rotation-batches")));

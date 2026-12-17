@@ -3,7 +3,7 @@ using System.Text.Json;
 namespace Jellyfin.Plugin.GlideToolkit.Core;
 
 public sealed record BatchItemRequest(string ItemId, string? MediaSourceId, string Title);
-public sealed record BatchRequest(Guid RequestId, int QuarterTurns, BatchItemRequest[] Items);
+public sealed record BatchRequest(Guid RequestId, int QuarterTurns, BatchItemRequest[] Items, bool DeleteOriginalAfterSuccess = false);
 public sealed record BatchPrepared(string ItemId, string MediaSourceId, string Version, string Title);
 public sealed class BatchEntry
 {
@@ -167,7 +167,8 @@ public sealed class RotationBatches(string directory)
                         item.MediaSourceId = file.MediaSourceId; item.Version = file.Version; item.Title = ShortTitle(file.Title);
                         Save(next);
                     }
-                    job = submit(next.UserId, new RotationRequest(item.RequestId, item.ItemId, item.MediaSourceId!, item.Version!, next.Request.QuarterTurns));
+                    job = submit(next.UserId, new RotationRequest(item.RequestId, item.ItemId, item.MediaSourceId!, item.Version!,
+                        next.Request.QuarterTurns, DeleteOriginalAfterSuccess: next.Request.DeleteOriginalAfterSuccess));
                 }
                 item.JobId = job.JobId; item.State = "running"; Save(next);
             }

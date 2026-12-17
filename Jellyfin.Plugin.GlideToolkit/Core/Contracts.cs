@@ -3,7 +3,8 @@ namespace Jellyfin.Plugin.GlideToolkit.Core;
 public sealed record RotationCapability(int ProtocolVersion, string PluginVersion, bool Available, string? Reason,
     string? ItemId = null, string? MediaSourceId = null, string? FileName = null, string? Version = null,
     long? FileBytes = null, string[]? SupportedExtensions = null);
-public sealed record RotationRequest(Guid RequestId, string ItemId, string MediaSourceId, string ExpectedVersion, int QuarterTurns, Guid? RestoreJobId = null);
+public sealed record RotationRequest(Guid RequestId, string ItemId, string MediaSourceId, string ExpectedVersion, int QuarterTurns,
+    Guid? RestoreJobId = null, bool DeleteOriginalAfterSuccess = false);
 public sealed record JobStatus(Guid JobId, Guid RequestId, string ItemId, string MediaSourceId, string State, string Stage,
     int Progress, string? ErrorCode, bool CanRestore, bool RefreshPending, DateTime UpdatedAt, string PublicationMode, string? FailureCode);
 
@@ -26,12 +27,19 @@ public sealed class RotationJob
     public string? SavedDigest { get; set; }
     public string? SavedVersion { get; set; }
     public bool BackupMetadataPreserved { get; set; }
+    public bool OriginalCopiesRemoved { get; set; }
     public PublicationMode PublicationMode { get; set; }
     public bool RefreshPending { get; set; }
     public DateTime? CompletedAt { get; set; }
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
-    public JobStatus Status() => new(Id, Request.RequestId, Request.ItemId, Request.MediaSourceId, State, Stage,
-        Progress, ErrorCode, State == "completed" && File.Exists(BackupFile), RefreshPending, UpdatedAt, PublicationMode.ToString(), FailureCode);
+    // A restart leaves any remaining copies for explicit cleanup. Never replay
+    // an unlink just because an earlier rotation was marked complete.
+    internal volatile bool CleaningBackup;
+    public JobStatus Status() => CleaningBackup
+        ? new(Id, Request.RequestId, Request.ItemId, Request.MediaSourceId, "committing", "cleaning_backup",
+            98, null, false, RefreshPending, UpdatedAt, PublicationMode.ToString(), null)
+        : new(Id, Request.RequestId, Request.ItemId, Request.MediaSourceId, State, Stage,
+            Progress, ErrorCode, State == "completed" && !OriginalCopiesRemoved && File.Exists(BackupFile), RefreshPending, UpdatedAt, PublicationMode.ToString(), FailureCode);
 }
 public sealed record RecoveryStatus(Guid JobId, string State, string? ErrorCode, string? FailureCode,
     bool OriginalExists, bool BackupExists, bool CanRecoverMissing, bool OriginalRestored);

@@ -1,13 +1,15 @@
 using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Jellyfin.Plugin.GlideToolkit.Core;
 
 namespace Jellyfin.Plugin.GlideToolkit;
 
 [ApiController, Authorize, Route("GlideToolkit/Cleanup")]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-public sealed class CleanupController(RotationLibrary library, FileManagementJobs jobs) : ControllerBase
+public sealed class CleanupController(RotationLibrary library, FileManagementJobs jobs, CleanupQueue queue) : ControllerBase
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -19,13 +21,29 @@ public sealed class CleanupController(RotationLibrary library, FileManagementJob
     public Task<IActionResult> Purge([FromBody] CleanupRequest request, CancellationToken token) =>
         Guard(async () => await jobs.Purge(request, token).ConfigureAwait(false));
 
-    private async Task<IActionResult> Guard(Func<Task<object>> operation)
+    [HttpPost("Jobs"), RequestSizeLimit(2 * 1024 * 1024)]
+    public Task<IActionResult> Submit([FromBody] CleanupBatchRequest request) =>
+        Guard(() => Task.FromResult<object>(queue.Submit(RotationLibrary.UserId(User), request)), 202);
+
+    [HttpGet("Jobs")]
+    public Task<IActionResult> Recent() =>
+        Guard(() => Task.FromResult<object>(queue.Recent(RotationLibrary.UserId(User))));
+
+    [HttpGet("Jobs/{id:guid}")]
+    public Task<IActionResult> Status(Guid id) =>
+        Guard(() => Task.FromResult<object>(queue.Get(RotationLibrary.UserId(User), id)));
+
+    [HttpPost("Jobs/{id:guid}/Stop")]
+    public Task<IActionResult> Stop(Guid id) =>
+        Guard(() => Task.FromResult<object>(queue.Stop(RotationLibrary.UserId(User), id)));
+
+    private async Task<IActionResult> Guard(Func<Task<object>> operation, int status = 200)
     {
         try
         {
             library.RequireAdministrator(User);
             if (!OperatingSystem.IsLinux()) throw new RotationException("platform_unsupported");
-            return new JsonResult(await operation().ConfigureAwait(false), Json);
+            return new JsonResult(await operation().ConfigureAwait(false), Json) { StatusCode = status };
         }
         catch (RotationException e) { return Failure(e.Code, e.Code == "permission_denied" ? 403 : 409); }
         catch (UnauthorizedAccessException) { return Failure("write_denied", 403); }
@@ -36,8 +54,52 @@ public sealed class CleanupController(RotationLibrary library, FileManagementJob
         new(new { errorCode = code }, Json) { StatusCode = status };
 }
 
+internal sealed class CleanupDispatcher(CleanupQueue queue, FileManagementJobs files, RotationJobs rotations,
+    RotationLibrary library, ILogger<CleanupDispatcher> log) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken token)
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        try
+        {
+            queue.Load();
+            while (!token.IsCancellationRequested)
+            {
+                if (!files.Ready || !rotations.Ready ||
+                    !await queue.RunNext((user, group, ct) => files.PurgeGroup(library, user, group, ct), token).ConfigureAwait(false))
+                    await Task.Delay(400, token).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch
+        {
+            queue.Disable();
+            log.LogError("Glide cleanup journal unavailable, background deletion suspended");
+        }
+    }
+}
+
 public sealed partial class FileManagementJobs
 {
+    internal async Task<CleanupOutcome> PurgeGroup(RotationLibrary admin, Guid user, CleanupRequest[] group, CancellationToken token)
+    {
+        var (rotation, id) = CleanupQueue.Parse(group[0]);
+        await gate.Semaphore.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            admin.RequireAdministrator(user);
+            if (rotation)
+            {
+                var item = await rotations.PurgeRotation(id, group[0], token, () => admin.RequireAdministrator(user)).ConfigureAwait(false);
+                return new(1, item.Bytes);
+            }
+            FileActionBatch batch;
+            lock (_sync) batch = _batches.FirstOrDefault(b => b.Id == id && b.Request.Operation == "trash")
+                ?? throw new RotationException("job_missing");
+            return MediaCleanup.PurgeTrashGroup(batch, group, entry => TrashTarget(batch, entry), () => store.Save(batch), _sync, token);
+        }
+        finally { gate.Semaphore.Release(); }
+    }
     private MediaCleanup? TrashTarget(FileActionBatch batch, FileActionEntry entry)
     {
         if (entry.Purged || entry.Files.Count == 0 || library.Root(entry.Files[0].Source) != entry.Root) return null;
@@ -53,6 +115,9 @@ public sealed partial class FileManagementJobs
         var candidates = new List<(string Id, Func<MediaCleanup?> Resolve)>();
         foreach (var job in jobs)
         {
+            // Keep all verified publications in the digest chain above, but
+            // avoid a network filesystem lookup for each auto-cleaned job.
+            if (job.OriginalCopiesRemoved) continue;
             candidates.Add(("rotation-" + job.Id.ToString("N"), () =>
             {
                 if (!File.Exists(job.BackupFile)) return null;

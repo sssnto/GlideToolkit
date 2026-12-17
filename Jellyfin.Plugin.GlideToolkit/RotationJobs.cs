@@ -27,12 +27,12 @@ public sealed class RotationJobs(RotationStore store, RotationProcessor processo
                 return prior.Status();
             }
             if (_jobs.Values.Count(j => j.State is "queued" or "running" or "committing") >= 32) throw new RotationException("queue_full");
-            if (_jobs.Values.Any(j => j.Path == video.Path && j.State is "queued" or "running" or "committing" or "needs_verification")) throw new RotationException("file_busy");
+            if (BusyPath(video.Path)) throw new RotationException("file_busy");
             if (RotationFiles.Version(video.Path) != request.ExpectedVersion) throw new RotationException("file_changed");
             var job = new RotationJob { Id = Guid.NewGuid(), UserId = video.UserId, Request = request, Path = video.Path, Root = video.Root };
             if (request.RestoreJobId is Guid restoreId)
             {
-                if (!_jobs.TryGetValue(restoreId, out var old) || old.State != "completed" || !File.Exists(old.BackupFile) || old.Path != video.Path || old.UserId != video.UserId) throw new RotationException("restore_conflict");
+                if (!_jobs.TryGetValue(restoreId, out var old) || old.CleaningBackup || old.OriginalCopiesRemoved || old.State != "completed" || !File.Exists(old.BackupFile) || old.Path != video.Path || old.UserId != video.UserId) throw new RotationException("restore_conflict");
             }
             job.State = "accepting"; store.Save(job); _jobs.Add(job.Id, job);
             job.State = "queued";
@@ -50,13 +50,13 @@ public sealed class RotationJobs(RotationStore store, RotationProcessor processo
     {
         lock (_sync)
         {
-            var busy = _jobs.Values.Where(j => j.State is "queued" or "running" or "committing" or "needs_verification")
+            var busy = _jobs.Values.Where(j => j.CleaningBackup || j.State is "queued" or "running" or "committing" or "needs_verification")
                 .Select(j => j.Path).ToHashSet(StringComparer.Ordinal);
             return _jobs.Values.Where(j => j.State == "completed" && !busy.Contains(j.Path)).ToArray();
         }
     }
 
-    internal async Task<CleanupItem> PurgeRotation(Guid id, CleanupRequest request, CancellationToken token)
+    internal async Task<CleanupItem> PurgeRotation(Guid id, CleanupRequest request, CancellationToken token, Action? reauthorize = null)
     {
         await _recovery.WaitAsync(token).ConfigureAwait(false);
         try
@@ -73,13 +73,14 @@ public sealed class RotationJobs(RotationStore store, RotationProcessor processo
             var target = Resolve() ?? throw new RotationException("file_changed");
             await target.Verify(request, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
+            reauthorize?.Invoke();
             lock (_sync) target.Purge(Resolve(), () => { });
             return target.Item;
         }
         finally { _recovery.Release(); }
     }
 
-    public bool BusyPath(string path) { lock (_sync) return _jobs.Values.Any(j => j.Path == path && j.State is "queued" or "running" or "committing" or "needs_verification"); }
+    public bool BusyPath(string path) { lock (_sync) return _jobs.Values.Any(j => j.Path == path && (j.CleaningBackup || j.State is "queued" or "running" or "committing" or "needs_verification")); }
     public JobStatus? Find(Guid user, Guid id) { lock (_sync) return _jobs.TryGetValue(id, out var job) && job.UserId == user ? job.Status() : null; }
     public JobStatus? FindByRequest(Guid user, Guid request)
     { lock (_sync) return _jobs.Values.FirstOrDefault(j => j.UserId == user && j.Request.RequestId == request)?.Status(); }
@@ -92,7 +93,9 @@ public sealed class RotationJobs(RotationStore store, RotationProcessor processo
             {
                 var latest = group.OrderByDescending(j => j.State == "completed" ? j.CompletedAt ?? j.UpdatedAt : j.UpdatedAt).First();
                 var saved = group.Where(j => j.State == "completed").OrderByDescending(j => j.CompletedAt ?? j.UpdatedAt).FirstOrDefault();
-                return new ItemRotationState(group.Key, latest.Request.MediaSourceId, latest.State, latest.Stage, latest.Progress,
+                var cleaning = latest.CleaningBackup ? latest.Status() : null;
+                return new ItemRotationState(group.Key, latest.Request.MediaSourceId, cleaning?.State ?? latest.State,
+                    cleaning?.Stage ?? latest.Stage, cleaning?.Progress ?? latest.Progress,
                     latest.ErrorCode, saved?.SavedDigest, saved?.Request.RestoreJobId is not null, latest.Id, saved?.Request.MediaSourceId);
             }).ToArray();
     }
@@ -193,7 +196,10 @@ public sealed class RotationJobs(RotationStore store, RotationProcessor processo
                         library.Revalidate(job);
                         if (library.HasPlayback(video)) throw new RotationException("active_playback");
                     }).ConfigureAwait(false);
-                    try { library.Refresh(video); job.RefreshPending = false; store.Save(job); } catch { job.RefreshPending = true; store.Save(job); }
+                    // The completed journal already has RefreshPending set. A
+                    // metadata failure must never undo the committed result.
+                    try { library.Refresh(video); job.RefreshPending = false; store.Save(job); }
+                    catch { job.RefreshPending = true; }
                 }
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
                 catch (Exception error)

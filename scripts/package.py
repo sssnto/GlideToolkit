@@ -71,7 +71,7 @@ def main():
     entry = {'guid': GUID, 'name': NAME, 'overview': '服务器视频方向与批量文件整理',
              'description': 'For Jellyfin 12.2 on Linux Docker. Server-side MP4/MOV/M4V rotation, durable serial queues, updated preview frames and verified backup restore. Adds separately authorized home-video move, recycle and restore. Requires explicit user authorization and writable library paths. No video transfer through the phone.',
              'owner': 'sssnto', 'category': 'General', 'versions': [{
-                 'version': assembly_version, 'changelog': 'Refresh parent artwork after rotation. Protect missing or replaced originals, paginate cleanup and recover cancelled restore entries.',
+                 'version': assembly_version, 'changelog': 'Run confirmed cleanup jobs on the server with restart recovery, grouped deletion and progress. New clients can discard original copies after verified rotation.',
                  'targetAbi': ABI, 'sourceUrl': f'https://github.com/{REPO}/releases/download/v{version}/{archive.name}',
                  'checksum': hashlib.md5(data).hexdigest(), 'timestamp': timestamp.strftime('%Y-%m-%dT%H:%M:%SZ')}]}
     existing = json.loads(manifest.read_text()) if manifest.exists() else []

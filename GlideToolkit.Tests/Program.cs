@@ -136,6 +136,28 @@ try
     var cleanup = Job(Sample("cleanup"));
     await processor.Execute(cleanup, null, CancellationToken.None);
     await CleanupChecks.Run(root, cleanup, Check, Reject);
+    await BackgroundCleanupChecks.Run(root, Check, Reject);
+    foreach (var (mode, engine) in new[] { ("exchange", processor), ("rename", sameProcessor) })
+    {
+        var auto = Job(Sample("auto-" + mode));
+        auto.Request = auto.Request with { DeleteOriginalAfterSuccess = true };
+        await engine.Execute(auto, null, default);
+        Check(auto.State == "completed" && auto.OriginalCopiesRemoved && !auto.Status().CanRestore &&
+              !File.Exists(auto.BackupFile) && !File.Exists(auto.StageFile) &&
+              File.ReadAllBytes(auto.Path).SequenceEqual(rotated), "auto_cleanup_verified_" + mode);
+        store.Save(auto);
+        Check(store.Load().Single(j => j.Id == auto.Id).OriginalCopiesRemoved, "auto_cleanup_marker_" + mode);
+    }
+    var aborted = Job(Sample("auto-abort"));
+    aborted.Request = aborted.Request with { DeleteOriginalAfterSuccess = true };
+    await Reject(() => processor.Execute(aborted, null, default, () => throw new RotationException("test_interrupt")), "test_interrupt");
+    Check(File.ReadAllBytes(aborted.Path).SequenceEqual(original) && File.ReadAllBytes(aborted.BackupFile).SequenceEqual(original),
+        "no_auto_cleanup_on_abort");
+    var tampered = Job(Sample("auto-tampered"));
+    tampered.Request = tampered.Request with { DeleteOriginalAfterSuccess = true };
+    await processor.Execute(tampered, null, default, () => File.WriteAllBytes(tampered.BackupFile, rotated));
+    Check(tampered.State == "completed" && !tampered.OriginalCopiesRemoved && File.Exists(tampered.BackupFile) && File.Exists(tampered.StageFile) &&
+          File.ReadAllBytes(tampered.Path).SequenceEqual(rotated), "auto_cleanup_refuses_changed_backup");
     var output = args.Length > 1 ? args[1] : Path.Combine(root, "report.json");
     File.WriteAllText(output, JsonSerializer.Serialize(new { passed = true, checks = passed, timestamp = DateTime.UtcNow }, new JsonSerializerOptions { WriteIndented = true }));
     Console.WriteLine($"Passed {passed.Count} server rotation checks");

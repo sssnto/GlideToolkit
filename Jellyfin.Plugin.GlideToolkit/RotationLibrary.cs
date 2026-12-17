@@ -98,9 +98,10 @@ public sealed class RotationLibrary(ILibraryManager library, IMediaSourceManager
         var resolved = Resolve(job.UserId, job.Request.ItemId, job.Request.MediaSourceId);
         if (resolved.Path != job.Path || resolved.Root != job.Root) throw new RotationException("source_changed");
     }
-    public void RequireAdministrator(System.Security.Claims.ClaimsPrincipal principal)
+    public void RequireAdministrator(System.Security.Claims.ClaimsPrincipal principal) => RequireAdministrator(UserId(principal));
+    internal void RequireAdministrator(Guid id)
     {
-        var user = users.GetUserById(UserId(principal));
+        var user = users.GetUserById(id);
         if (user is null || user.HasPermission(PermissionKind.IsDisabled) || !user.HasPermission(PermissionKind.IsAdministrator)) throw new RotationException("permission_denied");
     }
     public void ValidateRecovery(RotationJob job)

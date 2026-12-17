@@ -50,7 +50,13 @@ internal sealed class MediaCleanup
 
     public static MediaCleanup? Rotation(RotationJob job, RotationJob? latest)
     {
-        if (job.State != "completed" || latest is null || latest.Path != job.Path ||
+        if (job.State != "completed" || job.OriginalCopiesRemoved || latest is null) return null;
+        return RotationSnapshot(job, latest);
+    }
+
+    internal static MediaCleanup? RotationSnapshot(RotationJob job, RotationJob latest)
+    {
+        if (latest.Path != job.Path ||
             latest.SavedDigest?.Length != 64 || !File.Exists(job.BackupFile) || !File.Exists(job.Path)) return null;
         RotationProcessor.ValidateRecoveryPaths(job);
         if (latest.SavedVersion is not null && RotationFiles.Version(job.Path) != latest.SavedVersion) return null;
@@ -93,15 +99,79 @@ internal sealed class MediaCleanup
             batch.UpdatedAt, files.ToArray());
     }
 
+    // Reserve only verified entries, then write the large file-action journal
+    // twice per group instead of twice per video. Each group has disjoint
+    // per-entry directories; only the small status updates share a lock.
+    internal static CleanupOutcome PurgeTrashGroup(FileActionBatch batch, CleanupRequest[] requests,
+        Func<FileActionEntry, MediaCleanup?> resolve, Action save, object sync, CancellationToken token)
+    {
+        var entries = batch.Entries.Where(e => e.Files.Count > 0).ToDictionary(e => TrashId(batch, e));
+        var ready = new List<(FileActionEntry Entry, MediaCleanup Target)>();
+        string? failure = null;
+        int removed = 0;
+        long bytes = 0;
+        var options = new ParallelOptions { MaxDegreeOfParallelism = 3, CancellationToken = token };
+        void Failed(Exception error)
+        {
+            lock (sync) failure ??= error switch {
+                RotationException re => re.Code, UnauthorizedAccessException => "write_denied", _ => "file_unavailable" };
+        }
+        Parallel.ForEach(requests, options, request =>
+        {
+            try
+            {
+                if (!entries.TryGetValue(request.Id, out var entry) || resolve(entry) is not { } target ||
+                    target.Item.Id != request.Id || target.Item.Version != request.Version)
+                    throw new RotationException("file_changed");
+                lock (sync)
+                {
+                    if (entry.RestoreOwner.HasValue || entry.Purged || !Terminal(batch)) throw new RotationException("file_changed");
+                    ready.Add((entry, target));
+                }
+            }
+            catch (Exception e) when (e is RotationException or IOException or UnauthorizedAccessException) { Failed(e); }
+        });
+        token.ThrowIfCancellationRequested();
+        lock (sync)
+        {
+            if (ready.RemoveAll(x => x.Entry.RestoreOwner.HasValue || x.Entry.Purged || !Terminal(batch)) != 0)
+                failure ??= "file_changed";
+            if (ready.Count == 0) return new(0, 0, failure);
+            foreach (var pair in ready) pair.Entry.PurgeStarted = true;
+            save(); // A crash after this point must block restoration of partial bundles.
+        }
+        // Finish this bounded commit even if the service receives a stop request.
+        Parallel.ForEach(ready, new ParallelOptions { MaxDegreeOfParallelism = 3 }, pair =>
+        {
+            try
+            {
+                pair.Target.Purge(resolve(pair.Entry), () => { });
+                lock (sync)
+                {
+                    pair.Entry.Purged = true;
+                    removed++;
+                    bytes += pair.Target.Item.Bytes;
+                }
+            }
+            catch (Exception e) when (e is RotationException or IOException or UnauthorizedAccessException) { Failed(e); }
+        });
+        lock (sync) save();
+        return new(removed, bytes, failure);
+    }
+
     public async Task Verify(CleanupRequest request, CancellationToken token)
     {
         if (Item.Id != request.Id || Item.Version != request.Version) throw new RotationException("file_changed");
-        if (_current is not null && await RotationFiles.DigestFile(_current, token).ConfigureAwait(false) != _savedDigest)
-            throw new RotationException("file_changed");
-        if (_digest is not null)
-            foreach (var file in _files)
-                if (await RotationFiles.DigestFile(file, token).ConfigureAwait(false) != _digest)
-                    throw new RotationException("backup_invalid");
+        if (_current is null || _digest is null) return;
+        // Limit simultaneous media reads even when an exchange kept two copies.
+        await Parallel.ForEachAsync(_files.Prepend(_current),
+            new ParallelOptions { MaxDegreeOfParallelism = 2, CancellationToken = token },
+            async (file, ct) =>
+            {
+                var expected = file == _current ? _savedDigest : _digest;
+                if (await RotationFiles.DigestFile(file, ct).ConfigureAwait(false) != expected)
+                    throw new RotationException(file == _current ? "file_changed" : "backup_invalid");
+            }).ConfigureAwait(false);
     }
 
     // Caller re-resolves the journal and roots under the mutation lock immediately before commit.
