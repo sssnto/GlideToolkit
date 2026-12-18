@@ -102,6 +102,15 @@ public static class VideoMatrix
         return ((uint)width << 16, (uint)height << 16);
     }
 
+    private static bool CanPreserveTrailer(List<Box> roots)
+    {
+        // A trailing fragment header without its media must not qualify on the
+        // strength of an earlier mdat. Inspect still validates moov and its tracks.
+        var lastMedia = roots.FindLast(b => b.Type is "moof" or "mdat");
+        return lastMedia is { Type: "mdat" } && lastMedia.End > lastMedia.Payload
+            && roots.Any(b => b.Type == "moov");
+    }
+
     private static List<Box> Boxes(Stream file, long from, long end, string scope)
     {
         var result = new List<Box>(); var offset = from;
@@ -109,9 +118,11 @@ public static class VideoMatrix
         {
             if (end - offset < 8)
             {
-                // An alignment tail may end a container as well as the file. Never skip
-                // a declared box or search past a malformed header for another one.
-                if (result.Count > 0 && Read(file, offset, (int)(end - offset)).All(b => b == 0)) break;
+                // Fewer than eight bytes cannot form a box header. Preserve an
+                // opaque trailer only at EOF. Nested padding must still be zero.
+                var tail = Read(file, offset, (int)(end - offset));
+                if (result.Count > 0 && tail.All(b => b == 0)) break;
+                if (scope == "root" && CanPreserveTrailer(result)) break;
                 throw Invalid(scope + ".tail");
             }
             if (result.Count >= 100000) throw Invalid(scope + ".limit");

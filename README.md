@@ -5,7 +5,7 @@ Glide 的独立 Jellyfin 插件，在服务器保存视频方向、生成更新�
 - 独立仓库：https://github.com/sssnto/GlideToolkit
 - 最新安装包：https://github.com/sssnto/GlideToolkit/releases/latest
 - 插件存储库地址：**https://raw.githubusercontent.com/sssnto/GlideToolkit/main/manifest.json**
-- 本地构建版本为 **1.5.2.0**，适用于 Jellyfin **12.2 / .NET 10 / Linux Docker**，ARM64 与 x64 共用托管 DLL。其他版本暂未提供匹配安装包。
+- 本地构建版本为 **1.5.3.0**，适用于 Jellyfin **12.2 / .NET 10 / Linux Docker**，ARM64 与 x64 共用托管 DLL。其他版本暂未提供匹配安装包。
 
 ## 在 Jellyfin 管理后台安装（推荐）
 
@@ -23,6 +23,12 @@ NAS 需要能访问 `raw.githubusercontent.com`、`github.com` 及 GitHub Releas
 
 1.1.1 仅增加独立发布和存储库安装，旋转处理与 1.1.0 相同；未增加新的文件写入范围。新安装包允许 Jellyfin 按其插件更新设置检查后续版本，管理员仍可选择手动更新。
 
+
+## 1.5.3 文件末尾的短尾数据
+
+当文件最外层的完整数据块之后还剩 1 至 7 个字节时，旧版可能报告 `invalid_container · root.tail`。新版允许在存在影片头和非空媒体数据块、且末尾没有缺少媒体数据的分片头时保留这些字节。仍会校验影片头、视频轨和方向矩阵。内部非零短尾、声明长度越界和不完整的扩展头仍会被拦截。
+
+升级插件并重启 Jellyfin 后，可在原任务中选择「重试未完成的视频」。保存时只修改方向矩阵，文件末尾的字节保持原样。
 
 ## 1.5.2 批量旋转与封装诊断
 

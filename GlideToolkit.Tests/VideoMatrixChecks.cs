@@ -71,7 +71,29 @@ static class VideoMatrixChecks
             Reject(WithTail([0, 1, 0, 0]), "invalid_container", $"matrix_nonzero_{level}", level + ".tail");
             Reject(WithTail([0, 0, 0, 9, 102, 114, 101, 101]), "invalid_container", $"matrix_overrun_{level}", level + ".bounds");
         }
-        Reject([.. original, 0, 0, 1, 0], "invalid_container", "matrix_nonzero_tail_is_not_padding", "root.tail");
+        // A short file trailer is opaque. The same bytes inside moov/trak/mdia
+        // are still rejected above. Include the previous root.tail reproducer.
+        for (var n = 1; n <= 7; n++)
+        {
+            byte[] trailer = n == 4 ? [0, 0, 1, 0] : Enumerable.Repeat((byte)0xfe, n).ToArray();
+            byte[] candidate = [.. original, .. trailer];
+            var expected = candidate.ToArray();
+            standard.Replacement.CopyTo(expected, offset);
+            using var stream = new MemoryStream(candidate);
+            var patch = VideoMatrix.Inspect(stream, 1);
+            VideoMatrix.Apply(stream, patch);
+            check(patch.FileSize == candidate.Length && candidate.SequenceEqual(expected) &&
+                VideoMatrix.Inspect(stream, 0).Original.SequenceEqual(standard.Replacement), $"matrix_opaque_file_tail_{n}");
+        }
+        var mdat = original.AsSpan().IndexOf("mdat"u8) - 4;
+        var movieOnly = original[..mdat];
+        Reject([.. movieOnly, 1], "invalid_container", "matrix_tail_without_media", "root.tail");
+        Reject([.. movieOnly, 0, 0, 0, 8, .. "mdat"u8, 1], "invalid_container", "matrix_tail_empty_media", "root.tail");
+        Reject([.. original.AsSpan(mdat), 1], "invalid_container", "matrix_tail_without_movie", "root.tail");
+        Reject([.. original, 0, 0, 0, 8, .. "moof"u8, 1], "invalid_container", "matrix_unfinished_fragment_tail", "root.tail");
+        Reject([.. original, 0, 0, 0, 9, .. "free"u8], "invalid_container", "matrix_eight_bytes_are_a_header", "root.bounds");
+        Reject([.. original, 0, 0, 0, 1, .. "free"u8, 1], "invalid_container", "matrix_truncated_extended_header", "root.extended");
+        Reject([.. original, .. original, 1], "invalid_container", "matrix_duplicate_movie_with_tail", "root.duplicate_moov");
         Reject(original[..^1], "invalid_container", "matrix_truncated_box_is_not_padding", "root.bounds");
         Reject([0, 0, 0, 8, 102, 114, 101, 101], "invalid_container", "matrix_no_movie_box", "root.no_moov");
         Reject([.. original, .. original], "invalid_container", "matrix_duplicate_movie_box", "root.duplicate_moov");
