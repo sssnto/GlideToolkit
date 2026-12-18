@@ -8,6 +8,14 @@
     "category": "General",
     "versions": [
       {
+        "version": "1.5.3.0",
+        "changelog": "Preserve short file trailers when rotating MP4, MOV and M4V files with a movie header and media data. Keep strict checks for nested data, incomplete boxes and ambiguous video tracks.",
+        "targetAbi": "12.2.0.0",
+        "sourceUrl": "https://github.com/sssnto/GlideToolkit/releases/download/v1.5.3/GlideToolkit-1.5.3-Jellyfin-12.2.zip",
+        "checksum": "4b7db82dd57d934c7163ee545c43e8df",
+        "timestamp": "2026-12-18T02:07:22Z"
+      },
+      {
         "version": "1.5.2.0",
         "changelog": "Handle short zero padding inside movie, track and media boxes. Report which container check failed on single and batch rotations. Retain strict checks for truncated boxes and multiple video tracks.",
         "targetAbi": "12.2.0.0",
